@@ -20,7 +20,10 @@ namespace LuxuryStore_Backend.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/v1/auth")]
-public class AuthController(IAuthService authService) : ControllerBase
+public class AuthController(
+    IAuthService authService,
+    ICartService cartService,
+    ILogger<AuthController> logger) : ControllerBase
 {
     [HttpPost("register")]
     [EnableRateLimiting("auth")]
@@ -30,6 +33,7 @@ public class AuthController(IAuthService authService) : ControllerBase
     public async Task<ActionResult<UserDto>> Register(RegisterDto dto, CancellationToken cancellationToken)
     {
         var result = await authService.RegisterAsync(dto, cancellationToken);
+        await AdoptGuestCartAsync(result.User.Id, cancellationToken);
         AuthCookies.Write(Response, result);
         return CreatedAtAction(nameof(Me), null, result.User);
     }
@@ -42,6 +46,7 @@ public class AuthController(IAuthService authService) : ControllerBase
     public async Task<ActionResult<UserDto>> Login(LoginDto dto, CancellationToken cancellationToken)
     {
         var result = await authService.LoginAsync(dto, cancellationToken);
+        await AdoptGuestCartAsync(result.User.Id, cancellationToken);
         AuthCookies.Write(Response, result);
         return Ok(result.User);
     }
@@ -56,6 +61,7 @@ public class AuthController(IAuthService authService) : ControllerBase
             return Unauthorized();
 
         var result = await authService.RefreshAsync(refreshToken, cancellationToken);
+        await AdoptGuestCartAsync(result.User.Id, cancellationToken);
         AuthCookies.Write(Response, result);
         return Ok(result.User);
     }
@@ -102,5 +108,26 @@ public class AuthController(IAuthService authService) : ControllerBase
             LastName = User.FindFirst(JwtRegisteredClaimNames.FamilyName)?.Value ?? string.Empty,
             Role = User.FindFirst(JwtClaimTypes.Role)?.Value ?? string.Empty
         });
+    }
+
+    /// <summary>
+    /// Moves the visitor's guest bag into the account they just signed in to
+    /// (on refresh too: a signed-in customer whose access token had expired
+    /// shops as a guest until the next refresh). Signing in must never fail
+    /// because of the bag, so a failed merge is logged and the guest bag is
+    /// simply left behind; it expires on its own.
+    /// </summary>
+    private async Task AdoptGuestCartAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        if (CartCookies.Read(Request) is not { } guestToken) return;
+        try
+        {
+            await cartService.MergeGuestCartAsync(userId, guestToken, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not merge the guest bag into the bag of user {UserId}", userId);
+        }
+        CartCookies.Clear(Response);
     }
 }

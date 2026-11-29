@@ -54,3 +54,32 @@ public interface IAuthService
     Task<AuthResultDto> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default);
     Task LogoutAsync(string refreshToken, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Who a bag belongs to in a request: the signed-in user, or else the guest
+/// token from the visitor's cart cookie (null when they have none yet).
+/// </summary>
+public sealed record CartOwner(Guid? UserId, string? GuestToken)
+{
+    public static CartOwner ForUser(Guid userId) => new(userId, null);
+    public static CartOwner ForGuest(string? guestToken) => new(null, guestToken);
+}
+
+/// <summary>
+/// The bag after a change, plus the token of a guest bag created by that
+/// change: the API must hand it to the visitor in the cart cookie, or the
+/// bag could never be found again.
+/// </summary>
+public sealed record CartChange(CartDto Cart, string? NewGuestToken);
+
+/// <summary>The shopping bag, for guests and signed-in users.</summary>
+public interface ICartService
+{
+    Task<CartDto> GetAsync(CartOwner owner, CancellationToken cancellationToken = default);
+    Task<CartChange> AddItemAsync(CartOwner owner, AddCartItemDto dto, CancellationToken cancellationToken = default);
+    Task<CartDto> UpdateItemAsync(CartOwner owner, Guid itemId, UpdateCartItemDto dto, CancellationToken cancellationToken = default);
+    Task<CartDto> RemoveItemAsync(CartOwner owner, Guid itemId, CancellationToken cancellationToken = default);
+
+    /// <summary>Moves a guest bag into the user's bag (on sign-in) and deletes it.</summary>
+    Task MergeGuestCartAsync(Guid userId, string guestToken, CancellationToken cancellationToken = default);
+}

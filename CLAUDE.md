@@ -8,13 +8,13 @@ Véritas is a portfolio-grade luxury menswear and lifestyle e-commerce platform 
 Stack: ASP.NET Core Web API on .NET 10 (this repo) · Next.js 16 + TypeScript + Tailwind storefront (separate repo, VeritasFrontEnd) · PostgreSQL on Supabase · Supabase Storage for product images · Stripe Checkout (planned) · MailKit SMTP (planned) · Docker image deployed to Render · frontend on Vercel · GitHub Actions for CI/CD.
 
 ## Current state
-Done: catalog (brands, categories, products, variants, images) with filters, size/in-stock filter, sorting, filter facets, related products and paging · auth (register, login, refresh-token rotation with reuse detection, logout, me) in httpOnly `SameSite=Lax` cookies, used by the storefront through its `/api/*` proxy · roles (`Customer`/`Admin`) with an `AdminOnly` policy on every catalog write · FluentValidation · CORS · CSRF origin validation · rate limiting on auth (per visitor IP, relayed by the storefront with a shared secret) · Serilog · RLS on every table · idempotent demo seed (27 products) · security headers + HSTS · account lockout (5 failures → 15 min) · login user-enumeration hardening · background purge of expired refresh tokens · exact OpenAPI contract (strict numbers, enums by name, non-nullable properties required) consumed by the storefront's generated types · 146 unit tests · CI workflow · Dockerfile + docker-compose · CD workflow (GHCR image → `--migrate` on Supabase → Render deploy hook), proven on main.
+Done: catalog (brands, categories, products, variants, images) with filters, size/in-stock filter, sorting, filter facets, related products and paging · auth (register, login, refresh-token rotation with reuse detection, logout, me) in httpOnly `SameSite=Lax` cookies, used by the storefront through its `/api/*` proxy · roles (`Customer`/`Admin`) with an `AdminOnly` policy on every catalog write · FluentValidation · CORS · CSRF origin validation · rate limiting on auth (per visitor IP, relayed by the storefront with a shared secret) · Serilog · RLS on every table · idempotent demo seed (27 products) · security headers + HSTS · account lockout (5 failures → 15 min) · login user-enumeration hardening · background purge of expired refresh tokens · exact OpenAPI contract (strict numbers, enums by name, non-nullable properties required) consumed by the storefront's generated types · shopping bag (guest bag in an httpOnly cookie, merged on sign-in, totals recomputed by the API) · 172 unit tests · CI workflow · Dockerfile + docker-compose · CD workflow (GHCR image → `--migrate` on Supabase → Render deploy hook), proven on main.
 
 Not set up yet: the Render service and the `RENDER_DEPLOY_HOOK_URL` secret — until then the CD deploy job is skipped with a warning. `Keep API warm` pings the deployed API every 10 minutes once `API_PUBLIC_URL` is set.
 
 Roadmap, in order:
 1. Deploy: create the Render service and the `production` environment secrets, set `API_PUBLIC_URL` for the keep-warm workflow, merge developer into main.
-2. Address endpoints → Cart (guest cart merges on login, server-side totals) → Orders + Stripe Checkout (webhook with signature verification, idempotency key, checkout rate limit) → order history → password reset via email.
+2. Address endpoints → Orders + Stripe Checkout (webhook with signature verification, idempotency key, checkout rate limit) → order history → password reset via email.
 3. Integration tests (WebApplicationFactory + Testcontainers PostgreSQL).
 4. Later: Redis (HybridCache for the catalog, idempotency keys), RabbitMQ with the Outbox pattern and a Node.js worker for order emails.
 Open security backlog: least-privilege DB role (the API connects as `postgres`), registration still answers 409 for a taken email (fixed by email confirmation in step 2).
@@ -43,7 +43,7 @@ docker compose up -d --build api          # http://localhost:8080/scalar
 docker compose logs -f api
 docker compose down                       # add -v to delete the database volume
 ```
-Local secrets live in user-secrets of `LuxuryStore-Backend/`: `ConnectionStrings:DefaultConnection`, `Jwt:SigningKey` (>= 32 bytes). Never read, print or commit them.
+Local secrets live in user-secrets of `LuxuryStore-Backend/`: `ConnectionStrings:DefaultConnection`, `Jwt:SigningKey` (>= 32 bytes). Never read, print or commit them. Local development uses the Docker PostgreSQL (`docker compose up -d db`, port 5433), never the Supabase production database: production schema changes only through the CD pipeline.
 
 ## Definition of done
 A change is finished only when `dotnet build LuxuryStore-Backend.slnx` has 0 errors and `dotnet test` passes. Say which commands you ran and their result. If a change affects the Docker image or `Program.cs` startup, also run the docker compose steps above.
@@ -57,7 +57,8 @@ A change is finished only when `dotnet build LuxuryStore-Backend.slnx` has 0 err
 - Services throw `NotFoundException` / `ConflictException` / `UnauthorizedException`; `GlobalExceptionHandler` maps them to 404/409/401 Problem Details.
 - Repositories read with `AsNoTracking()`; services call `IUnitOfWork.SaveChangesAsync()` once per operation. Never `Include()` a navigation on an entity that is then passed to `Update()` (EF marks the whole graph Modified).
 - Catalog writes use `[Authorize(Policy = Policies.AdminOnly)]`. Roles come from `Users.Role` (text). No endpoint grants Admin.
-- Auth cookies are written/cleared only through `Controllers/AuthCookies.cs` (options must match for deletion to work).
+- Auth cookies are written/cleared only through `Controllers/AuthCookies.cs`, the guest bag cookie only through `Controllers/CartCookies.cs` (options must match for deletion to work).
+- Bag quantity rules live in `Application/Common/CartRules.cs` (pure functions, tested on their own); `CartService` applies them.
 - JWT uses short claim names (`sub`, `email`, `role`, `given_name`, `family_name`) with `MapInboundClaims = false`.
 - State-changing endpoints are protected by `OriginValidationMiddleware`; a webhook that must accept cross-site posts uses `[SkipOriginValidation]` and verifies its own signature.
 - Images: `ProductImages.Path` is a bucket object path or absolute https URL; `IImageUrlResolver` produces the public URL. Lowest `SortOrder` = primary image.

@@ -195,6 +195,19 @@ try
                     PermitLimit = 5,
                     QueueLimit = 0
                 }));
+
+        // Adding to the bag is what creates guest bags (rows in the database
+        // for anyone, no account needed), so it is limited per IP too —
+        // generously: 30 adds a minute is far beyond any real shopper.
+        options.AddPolicy("cart", httpContext =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    Window = TimeSpan.FromMinutes(1),
+                    PermitLimit = 30,
+                    QueueLimit = 0
+                }));
     });
 
     // Render (and most PaaS hosts) terminate TLS at their edge proxy and
@@ -232,8 +245,8 @@ try
         options.IncludeSubDomains = true;
     });
 
-    // Deletes expired refresh tokens every few hours (see the class).
-    builder.Services.AddHostedService<LuxuryStore_Backend.BackgroundServices.RefreshTokenCleanupService>();
+    // Deletes expired refresh tokens and idle guest bags every few hours (see the class).
+    builder.Services.AddHostedService<LuxuryStore_Backend.BackgroundServices.ExpiredDataCleanupService>();
 
     var app = builder.Build();
 

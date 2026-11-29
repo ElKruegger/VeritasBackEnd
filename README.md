@@ -181,6 +181,7 @@ All routes are versioned under `/api/v1`.
 | Area | Endpoints | Access |
 |---|---|---|
 | Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me` | Public (rate-limited) / authenticated for `me` |
+| Cart | `GET /cart`, `POST /cart/items`, `PUT /cart/items/{id}`, `DELETE /cart/items/{id}` | Public: a guest bag (httpOnly `cart_token` cookie) or the signed-in customer's; merged on sign-in |
 | Brands | `GET /brands`, `GET /brands/{id}` · `POST`, `PUT`, `DELETE` | Reads public · writes `Admin` |
 | Categories | `GET /categories`, `GET /categories/{id}` · `POST`, `PUT`, `DELETE` | Reads public · writes `Admin` |
 | Products | `GET /products` (filters: `brandId`, `categoryId`, `minPrice`, `maxPrice`, `search`, `sizes`, `inStock`; `sort`; paging), `GET /products/filters`, `GET /products/{id}/related`, `GET /products/{id}`, `GET /products/slug/{slug}` · `POST`, `PUT`, `DELETE` | Reads public · writes `Admin` |
@@ -231,3 +232,11 @@ The new role takes effect at the account's next login or token refresh.
 ## Product images
 
 Images are stored in a public Supabase Storage bucket named `product-images`. Each `ProductImages` row holds the object path inside that bucket (for example `products/rolex-submariner-date/01.jpg`), alternative text and a sort order; the image with the lowest sort order is the product's primary image. The seeded catalog expects three images per product, named `01.jpg`, `02.jpg` and `03.jpg` under `products/<product-slug>/`.
+
+## Shopping bag
+
+- Belongs to a signed-in customer, or to a visitor through a random token in an httpOnly `cart_token` cookie (only its SHA-256 is stored, like refresh tokens). On sign-in, registration and token refresh the guest bag is merged into the account's (quantities add up within the limits) and deleted.
+- Prices are never stored in the bag: every answer is recomputed from today's prices, and every change answers with the whole bag.
+- At most 10 of each piece and never more than the stock. A line whose stock fell afterwards is flagged (`isAvailable: false`) instead of being changed silently. Stock is checked, not reserved: reserving happens at checkout.
+- Adding is rate-limited per IP (it creates guest bags), and guest bags idle for 30 days are deleted by the cleanup job.
+
