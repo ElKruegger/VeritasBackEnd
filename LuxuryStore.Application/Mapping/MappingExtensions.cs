@@ -1,3 +1,4 @@
+using LuxuryStore.Application.Common;
 using LuxuryStore.Application.DTOs;
 using LuxuryStore.Application.Interfaces;
 using LuxuryStore.Domain.Entities;
@@ -118,4 +119,49 @@ public static class MappingExtensions
         LastName = user.LastName,
         Role = user.Role.ToString()
     };
+
+    // Expects each line's ProductVariant -> Product -> Brand and the
+    // product's Images to be loaded (ICartRepository.GetItemsWithDetailsAsync).
+    public static CartItemDto ToDto(this CartItem item, IImageUrlResolver urls)
+    {
+        var variant = item.ProductVariant;
+        var product = variant.Product;
+        var image = product.Images
+            .OrderBy(i => i.VariantId != variant.Id) // this size's own shot first
+            .ThenBy(i => i.VariantId.HasValue)       // then product-wide shots
+            .ThenBy(i => i.SortOrder)
+            .FirstOrDefault();
+        var unitPrice = variant.PriceOverride ?? product.BasePrice;
+        var maxQuantity = CartRules.Limit(variant);
+
+        return new CartItemDto
+        {
+            Id = item.Id,
+            VariantId = variant.Id,
+            ProductId = product.Id,
+            ProductSlug = product.Slug,
+            ProductName = product.Name,
+            BrandName = product.Brand.Name,
+            Size = variant.VariantLabel,
+            ImageUrl = image is null ? null : urls.Resolve(image.Path, image.AltText),
+            ImageAltText = image?.AltText,
+            UnitPrice = unitPrice,
+            Quantity = item.Quantity,
+            LineTotal = unitPrice * item.Quantity,
+            MaxQuantity = maxQuantity,
+            IsAvailable = item.Quantity <= maxQuantity
+        };
+    }
+
+    public static CartDto ToCartDto(this IEnumerable<CartItem> items, IImageUrlResolver urls)
+    {
+        var lines = items.Select(i => i.ToDto(urls)).ToList();
+        return new CartDto
+        {
+            Items = lines,
+            ItemCount = lines.Sum(l => l.Quantity),
+            Subtotal = lines.Sum(l => l.LineTotal),
+            HasUnavailableItems = lines.Any(l => !l.IsAvailable)
+        };
+    }
 }

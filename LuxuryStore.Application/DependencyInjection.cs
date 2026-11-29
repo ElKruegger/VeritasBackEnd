@@ -31,6 +31,7 @@ public static class DependencyInjection
         services.AddScoped<ICategoryService, CategoryService>();
         services.AddScoped<IProductService, ProductService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<ICartService, CartService>();
 
         // ASP.NET Core Identity's password hasher used standalone — PBKDF2
         // under the hood, salted per-password automatically — without
