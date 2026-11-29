@@ -175,6 +175,12 @@ public class ProductRepository(AppDbContext context) : GenericRepository<Product
             .AsNoTracking()
             .FirstOrDefaultAsync(v => v.Id == variantId && v.ProductId == productId, cancellationToken);
 
+    public async Task<ProductVariant?> GetVariantWithProductAsync(Guid variantId, CancellationToken cancellationToken = default) =>
+        await Context.Set<ProductVariant>()
+            .AsNoTracking()
+            .Include(v => v.Product)
+            .FirstOrDefaultAsync(v => v.Id == variantId, cancellationToken);
+
     public void AddVariant(ProductVariant variant) => Context.Set<ProductVariant>().Add(variant);
 
     public void UpdateVariant(ProductVariant variant) => Context.Set<ProductVariant>().Update(variant);

@@ -53,6 +53,8 @@ public interface IProductRepository : IGenericRepository<Product>
     // outside the context of a product), so they're reached through the
     // product repository rather than getting an IProductVariantRepository.
     Task<ProductVariant?> GetVariantAsync(Guid productId, Guid variantId, CancellationToken cancellationToken = default);
+    /// <summary>A variant by its own id, with its product loaded (to check both are buyable).</summary>
+    Task<ProductVariant?> GetVariantWithProductAsync(Guid variantId, CancellationToken cancellationToken = default);
     void AddVariant(ProductVariant variant);
     void UpdateVariant(ProductVariant variant);
     void RemoveVariant(ProductVariant variant);
@@ -98,6 +100,35 @@ public interface IRefreshTokenRepository : IGenericRepository<RefreshToken>
     Task<int> DeleteExpiredAsync(DateTime cutoff, CancellationToken cancellationToken = default);
 }
 
+public interface ICartRepository : IGenericRepository<Cart>
+{
+    Task<Cart?> GetByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
+    Task<Cart?> GetByGuestTokenHashAsync(string guestTokenHash, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The lines only, without navigations: safe to change and pass to
+    /// UpdateItem (a loaded graph would be marked Modified as a whole).
+    /// </summary>
+    Task<IReadOnlyList<CartItem>> GetItemsAsync(Guid cartId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The lines with variant, product, brand and images, oldest first. For
+    /// reading only (building the CartDto, checking stock): never Update them.
+    /// </summary>
+    Task<IReadOnlyList<CartItem>> GetItemsWithDetailsAsync(Guid cartId, CancellationToken cancellationToken = default);
+
+    void AddItem(CartItem item);
+    void UpdateItem(CartItem item);
+    void RemoveItem(CartItem item);
+
+    /// <summary>
+    /// Deletes guest bags untouched since <paramref name="cutoff"/> (their
+    /// lines go with them), in one DELETE that runs immediately, like
+    /// IRefreshTokenRepository.DeleteExpiredAsync. Returns how many.
+    /// </summary>
+    Task<int> DeleteIdleGuestCartsAsync(DateTime cutoff, CancellationToken cancellationToken = default);
+}
+
 /// <summary>
 /// Coordinates repositories that share one DbContext/transaction. Services
 /// call repository methods to stage changes in memory, then call
@@ -113,6 +144,7 @@ public interface IUnitOfWork : IDisposable
     IProductRepository Products { get; }
     IUserRepository Users { get; }
     IRefreshTokenRepository RefreshTokens { get; }
+    ICartRepository Carts { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }
