@@ -46,4 +46,9 @@ public class CartRepository(AppDbContext context) : GenericRepository<Cart>(cont
         await DbSet
             .Where(c => c.UserId == null && c.LastActivityAt < cutoff)
             .ExecuteDeleteAsync(cancellationToken);
+
+    public async Task<int> RemoveVariantsFromUserCartAsync(Guid userId, IReadOnlyCollection<Guid> variantIds, CancellationToken cancellationToken = default) =>
+        await Items
+            .Where(i => i.Cart.UserId == userId && variantIds.Contains(i.ProductVariantId))
+            .ExecuteDeleteAsync(cancellationToken);
 }

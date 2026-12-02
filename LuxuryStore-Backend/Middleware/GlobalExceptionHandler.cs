@@ -24,6 +24,8 @@ public class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IE
             NotFoundException => (StatusCodes.Status404NotFound, "Resource not found"),
             ConflictException => (StatusCodes.Status409Conflict, "Conflict"),
             UnauthorizedException => (StatusCodes.Status401Unauthorized, "Unauthorized"),
+            InvalidWebhookException => (StatusCodes.Status400BadRequest, "Bad request"),
+            PaymentUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Service unavailable"),
             _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred")
         };
 
@@ -32,6 +34,9 @@ public class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IE
         // application flow, not something that needs an error-level log entry.
         if (statusCode == StatusCodes.Status500InternalServerError)
             logger.LogError(exception, "Unhandled exception processing {Method} {Path}",
+                httpContext.Request.Method, httpContext.Request.Path);
+        else if (statusCode == StatusCodes.Status503ServiceUnavailable)
+            logger.LogWarning(exception, "Payment provider unavailable for {Method} {Path}",
                 httpContext.Request.Method, httpContext.Request.Path);
 
         httpContext.Response.StatusCode = statusCode;

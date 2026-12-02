@@ -11,12 +11,14 @@ public class AddressConfiguration : IEntityTypeConfiguration<Address>
         builder.ToTable("Addresses");
         builder.HasKey(a => a.Id);
 
+        builder.Property(a => a.RecipientName).IsRequired().HasMaxLength(120);
         builder.Property(a => a.Line1).IsRequired().HasMaxLength(200);
         builder.Property(a => a.Line2).HasMaxLength(200);
         builder.Property(a => a.City).IsRequired().HasMaxLength(100);
         builder.Property(a => a.State).IsRequired().HasMaxLength(100);
         builder.Property(a => a.PostalCode).IsRequired().HasMaxLength(20);
         builder.Property(a => a.Country).IsRequired().HasMaxLength(100);
+        builder.Property(a => a.Phone).HasMaxLength(30);
 
         // Cascade, unlike Product->Brand/Category: an address has no
         // meaning independent of the user it belongs to, so deleting the

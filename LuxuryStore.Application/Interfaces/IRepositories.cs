@@ -57,6 +57,18 @@ public interface IProductRepository : IGenericRepository<Product>
     Task<ProductVariant?> GetVariantWithProductAsync(Guid variantId, CancellationToken cancellationToken = default);
     void AddVariant(ProductVariant variant);
     void UpdateVariant(ProductVariant variant);
+
+    /// <summary>
+    /// Holds <paramref name="quantity"/> of a variant for an order: one
+    /// conditional UPDATE ("lower the stock only if at least that many are
+    /// left and the piece is still on sale"), so two checkouts can never both
+    /// take the last piece. Runs immediately (inside the caller's
+    /// transaction). False when there isn't enough.
+    /// </summary>
+    Task<bool> TryTakeStockAsync(Guid variantId, int quantity, CancellationToken cancellationToken = default);
+
+    /// <summary>Gives stock held by a cancelled order back. Runs immediately.</summary>
+    Task ReturnStockAsync(Guid variantId, int quantity, CancellationToken cancellationToken = default);
     void RemoveVariant(ProductVariant variant);
 
     // Images, same reasoning as variants: always reached through their product.
@@ -127,6 +139,61 @@ public interface ICartRepository : IGenericRepository<Cart>
     /// IRefreshTokenRepository.DeleteExpiredAsync. Returns how many.
     /// </summary>
     Task<int> DeleteIdleGuestCartsAsync(DateTime cutoff, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Takes the given pieces out of a user's bag once they are paid for
+    /// (anything added since stays). Runs immediately. Returns how many lines.
+    /// </summary>
+    Task<int> RemoveVariantsFromUserCartAsync(Guid userId, IReadOnlyCollection<Guid> variantIds, CancellationToken cancellationToken = default);
+}
+
+public interface IAddressRepository : IGenericRepository<Address>
+{
+    /// <summary>A user's address book: the default first, then oldest first.</summary>
+    Task<IReadOnlyList<Address>> GetForUserAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>One address, only if it belongs to the user.</summary>
+    Task<Address?> GetForUserAsync(Guid userId, Guid addressId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Orders. Status changes are conditional single-statement UPDATEs
+/// ("PendingPayment → Paid only if it is still PendingPayment") that run
+/// immediately and say whether they happened: when the same webhook arrives
+/// twice, or a webhook races the cleanup job, exactly one of them wins, so
+/// stock is never given back twice and an order is never paid twice.
+/// </summary>
+public interface IOrderRepository : IGenericRepository<Order>
+{
+    /// <summary>One order with its lines, only if it belongs to the user.</summary>
+    Task<Order?> GetForUserAsync(Guid userId, Guid orderId, CancellationToken cancellationToken = default);
+
+    /// <summary>An order with its lines, whoever it belongs to (webhooks, cleanup).</summary>
+    Task<Order?> GetWithItemsAsync(Guid orderId, CancellationToken cancellationToken = default);
+
+    /// <summary>A user's placed (paid) orders with their lines, newest first.</summary>
+    Task<(IReadOnlyList<Order> Items, int TotalCount)> GetPlacedPagedAsync(Guid userId, int pageNumber, int pageSize, CancellationToken cancellationToken = default);
+
+    /// <summary>A user's orders still waiting for payment, with their lines.</summary>
+    Task<IReadOnlyList<Order>> GetPendingForUserAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Unpaid orders whose hold ended before <paramref name="cutoff"/>, with their lines.</summary>
+    Task<IReadOnlyList<Order>> GetExpiredPendingAsync(DateTime cutoff, int limit, CancellationToken cancellationToken = default);
+
+    /// <summary>Records the payment page of an order. Runs immediately.</summary>
+    Task SetPaymentSessionAsync(Guid orderId, string sessionId, CancellationToken cancellationToken = default);
+
+    /// <summary>PendingPayment → Paid. False when the order wasn't pending (already handled).</summary>
+    Task<bool> TryMarkPaidAsync(Guid orderId, string? paymentReference, DateTime paidAt, CancellationToken cancellationToken = default);
+
+    /// <summary>PendingPayment → Cancelled. False when the order wasn't pending (already handled).</summary>
+    Task<bool> TryCancelAsync(Guid orderId, DateTime cancelledAt, CancellationToken cancellationToken = default);
+}
+
+/// <summary>A database transaction opened by IUnitOfWork; rolled back if disposed uncommitted.</summary>
+public interface IUnitOfWorkTransaction : IAsyncDisposable
+{
+    Task CommitAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -145,6 +212,15 @@ public interface IUnitOfWork : IDisposable
     IUserRepository Users { get; }
     IRefreshTokenRepository RefreshTokens { get; }
     ICartRepository Carts { get; }
+    IAddressRepository Addresses { get; }
+    IOrderRepository Orders { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// An explicit transaction, for the few writes that mix immediate
+    /// statements (stock, status changes) with SaveChangesAsync and must
+    /// succeed or fail together, like placing an order.
+    /// </summary>
+    Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
 }
