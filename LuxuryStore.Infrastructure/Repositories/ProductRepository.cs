@@ -187,6 +187,25 @@ public class ProductRepository(AppDbContext context) : GenericRepository<Product
 
     public void RemoveVariant(ProductVariant variant) => Context.Set<ProductVariant>().Remove(variant);
 
+    // UPDATE "ProductVariants" SET "StockQuantity" = "StockQuantity" - @q
+    // WHERE "Id" = @id AND "IsActive" AND "StockQuantity" >= @q AND <product is active>
+    // The check and the decrement are one statement, so PostgreSQL's row
+    // lock makes it atomic: no read-then-write gap for another checkout.
+    public async Task<bool> TryTakeStockAsync(Guid variantId, int quantity, CancellationToken cancellationToken = default) =>
+        await Context.Set<ProductVariant>()
+            .Where(v => v.Id == variantId && v.IsActive && v.Product.IsActive && v.StockQuantity >= quantity)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(v => v.StockQuantity, v => v.StockQuantity - quantity)
+                .SetProperty(v => v.UpdatedAt, DateTime.UtcNow), cancellationToken) == 1;
+
+    // Given back even if the piece was withdrawn meanwhile: the units exist.
+    public async Task ReturnStockAsync(Guid variantId, int quantity, CancellationToken cancellationToken = default) =>
+        await Context.Set<ProductVariant>()
+            .Where(v => v.Id == variantId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(v => v.StockQuantity, v => v.StockQuantity + quantity)
+                .SetProperty(v => v.UpdatedAt, DateTime.UtcNow), cancellationToken);
+
     public async Task<ProductImage?> GetImageAsync(Guid productId, Guid imageId, CancellationToken cancellationToken = default) =>
         await Context.Set<ProductImage>()
             .AsNoTracking()

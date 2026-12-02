@@ -9,7 +9,7 @@ public class CartMappingTests
     private readonly IImageUrlResolver _urls = Substitute.For<IImageUrlResolver>();
 
     public CartMappingTests() =>
-        _urls.Resolve(Arg.Any<string>(), Arg.Any<string?>()).Returns(call => "https://img/" + call.ArgAt<string>(0));
+        _urls.Resolve(Arg.Any<string>(), Arg.Any<string>()).Returns(call => "https://img/" + call.ArgAt<string>(0));
 
     private static CartItem Line(decimal basePrice, decimal? priceOverride, int quantity, int stock)
     {
@@ -28,8 +28,28 @@ public class CartMappingTests
         cart.Items[0].LineTotal.ShouldBe(900m);
         cart.Items[1].UnitPrice.ShouldBe(495m);
         cart.Subtotal.ShouldBe(1395m);
+        cart.ShippingCost.ShouldBe(0m); // over the free-shipping threshold
+        cart.Total.ShouldBe(1395m);
         cart.ItemCount.ShouldBe(3);
         cart.HasUnavailableItems.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void A_small_bag_shows_what_shipping_will_cost()
+    {
+        var cart = new[] { Line(120m, null, 1, 10) }.ToCartDto(_urls);
+
+        cart.ShippingCost.ShouldBe(25m);
+        cart.Total.ShouldBe(145m);
+    }
+
+    [Fact]
+    public void An_empty_bag_costs_nothing_to_ship()
+    {
+        var cart = Array.Empty<CartItem>().ToCartDto(_urls);
+
+        cart.ShippingCost.ShouldBe(0m);
+        cart.Total.ShouldBe(0m);
     }
 
     [Fact]

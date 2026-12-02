@@ -6,22 +6,27 @@ namespace LuxuryStore_Backend.BackgroundServices;
 /// <summary>
 /// Housekeeping for tables that only ever grow: every login and refresh adds
 /// a refresh token, and every visitor who adds something to a bag creates a
-/// guest bag. Every few hours this deletes the refresh tokens that expired
-/// and the guest bags nobody touched for CartRules.GuestCartLifetime (the
-/// same lifetime as their cookie, so the bag is gone when the cookie is).
+/// guest bag. This deletes the refresh tokens that expired and the guest
+/// bags nobody touched for CartRules.GuestCartLifetime (the same lifetime as
+/// their cookie, so the bag is gone when the cookie is).
+///
+/// It also cancels unpaid orders whose stock hold ran out, as a safety net
+/// for a Stripe "expired" notification that never arrived — which is why it
+/// runs every 15 minutes rather than a few times a day: stock held by an
+/// abandoned checkout must not stay unsellable for long.
 ///
 /// A BackgroundService starts with the web server (app.Run) and stops with
 /// it. It never runs in the one-shot --migrate / --seed modes, which exit
 /// before app.Run.
 ///
-/// Safe with several instances: both deletes are idempotent, two instances
-/// running them at the same time just delete the same rows once.
+/// Safe with several instances: the deletes are idempotent, and an order is
+/// cancelled by a conditional UPDATE that only one instance can win.
 /// </summary>
 public sealed class ExpiredDataCleanupService(
     IServiceScopeFactory scopeFactory,
     ILogger<ExpiredDataCleanupService> logger) : BackgroundService
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromHours(6);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
 
     // Not right at startup: let the API come up (and pass the Render
     // health check) before touching the database for housekeeping.
@@ -57,8 +62,14 @@ public sealed class ExpiredDataCleanupService(
 
             var tokens = await unitOfWork.RefreshTokens.DeleteExpiredAsync(now, cancellationToken);
             var carts = await unitOfWork.Carts.DeleteIdleGuestCartsAsync(now - CartRules.GuestCartLifetime, cancellationToken);
-            logger.LogInformation(
-                "Cleanup: deleted {Tokens} expired refresh token(s) and {Carts} idle guest bag(s)", tokens, carts);
+            var orders = await scope.ServiceProvider.GetRequiredService<ICheckoutService>()
+                .CancelExpiredOrdersAsync(cancellationToken);
+
+            // Quiet when there was nothing to do (it now runs every 15 minutes).
+            if (tokens + carts + orders > 0)
+                logger.LogInformation(
+                    "Cleanup: deleted {Tokens} expired refresh token(s) and {Carts} idle guest bag(s), cancelled {Orders} expired order(s)",
+                    tokens, carts, orders);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {

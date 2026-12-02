@@ -56,6 +56,9 @@ Secrets are never committed. Set them with user-secrets from the `LuxuryStore-Ba
 cd LuxuryStore-Backend
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "<supabase session pooler connection string>"
 dotnet user-secrets set "Jwt:SigningKey" "<random value, at least 32 bytes>"
+# Checkout (optional: without them the API runs and checkout answers 503)
+dotnet user-secrets set "Stripe:SecretKey" "<sk_test_... from the Stripe dashboard>"
+dotnet user-secrets set "Stripe:WebhookSecret" "<whsec_... printed by stripe listen>"
 ```
 
 A suitable signing key can be generated in PowerShell with:
@@ -171,6 +174,9 @@ docker run --rm -e ConnectionStrings__DefaultConnection="..." veritas-api --migr
 | `Cors:AllowedOrigins` | `FRONTEND_URL` (comma-separated) | Origins allowed to call the API with credentials |
 | `Storage:PublicBaseUrl` | `Storage__PublicBaseUrl` | Public URL of the `product-images` bucket |
 | `STOREFRONT_PROXY_SECRET` | `STOREFRONT_PROXY_SECRET` | Shared with the storefront; proves a request was relayed by it, so the visitor IP it reports is used for rate limiting (secret, optional locally) |
+| `Stripe:SecretKey` | `Stripe__SecretKey` | Stripe API key, test mode `sk_test_...` (secret) |
+| `Stripe:WebhookSecret` | `Stripe__WebhookSecret` | Signing secret of the Stripe webhook endpoint, `whsec_...` (secret) |
+| `Stripe:StorefrontUrl` | `Stripe__StorefrontUrl` | Where Stripe sends the customer back; defaults to the first `FRONTEND_URL` |
 
 When `Storage:PublicBaseUrl` is empty, product images resolve to neutral placeholders that display each image's alt text, so the catalog renders before real photography is uploaded.
 
@@ -182,6 +188,10 @@ All routes are versioned under `/api/v1`.
 |---|---|---|
 | Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me` | Public (rate-limited) / authenticated for `me` |
 | Cart | `GET /cart`, `POST /cart/items`, `PUT /cart/items/{id}`, `DELETE /cart/items/{id}` | Public: a guest bag (httpOnly `cart_token` cookie) or the signed-in customer's; merged on sign-in |
+| Addresses | `GET /addresses`, `POST /addresses`, `PUT /addresses/{id}`, `DELETE /addresses/{id}` | Authenticated (own address book) |
+| Checkout | `POST /checkout` | Authenticated, rate-limited per user |
+| Orders | `GET /orders` (paid orders, paged), `GET /orders/{id}` | Authenticated (own orders) |
+| Payments | `POST /payments/stripe/webhook` | Stripe only (signature-verified, not in the OpenAPI document) |
 | Brands | `GET /brands`, `GET /brands/{id}` · `POST`, `PUT`, `DELETE` | Reads public · writes `Admin` |
 | Categories | `GET /categories`, `GET /categories/{id}` · `POST`, `PUT`, `DELETE` | Reads public · writes `Admin` |
 | Products | `GET /products` (filters: `brandId`, `categoryId`, `minPrice`, `maxPrice`, `search`, `sizes`, `inStock`; `sort`; paging), `GET /products/filters`, `GET /products/{id}/related`, `GET /products/{id}`, `GET /products/slug/{slug}` · `POST`, `PUT`, `DELETE` | Reads public · writes `Admin` |
@@ -239,4 +249,34 @@ Images are stored in a public Supabase Storage bucket named `product-images`. Ea
 - Prices are never stored in the bag: every answer is recomputed from today's prices, and every change answers with the whole bag.
 - At most 10 of each piece and never more than the stock. A line whose stock fell afterwards is flagged (`isAvailable: false`) instead of being changed silently. Stock is checked, not reserved: reserving happens at checkout.
 - Adding is rate-limited per IP (it creates guest bags), and guest bags idle for 30 days are deleted by the cleanup job.
+
+## Checkout and orders
+
+Payment runs on **Stripe Checkout** (test mode): Stripe hosts the payment page, so card details never reach this API.
+
+```
+POST /checkout ──► order PendingPayment, stock held ──► Stripe payment page
+                                                          │
+Stripe ──webhook──► checkout.session.completed ──► Paid, pieces leave the bag
+                    checkout.session.expired   ──► Cancelled, stock returned
+```
+
+- **The API prices everything.** The order is built from the bag and today's prices; the browser never sends an amount. Name, size, SKU, price and the shipping address are copied into the order, so later catalog changes never alter a placed order. Shipping is free from $500, otherwise $25.
+- **No overselling.** Stock is held with one conditional `UPDATE ... SET stock = stock - n WHERE stock >= n` per line (rows always locked in the same order, so two checkouts can't deadlock), inside the transaction that saves the order. A database check keeps stock from ever going below zero.
+- **Webhook security.** Every call is verified against its `Stripe-Signature` (HMAC of the exact body with the webhook secret, under 5 minutes old) before anything is believed; the endpoint skips the CSRF origin check because it is server-to-server, and the amount paid must match the order.
+- **Idempotent by design.** Status changes are conditional updates (`PendingPayment → Paid` only if still pending), so a repeated or late notification is a no-op and stock is never returned twice. Stripe requests carry an idempotency key per order.
+- **Abandoned payments.** The payment page expires with the stock hold (35 minutes). Starting a new checkout closes the previous page and cancels its order; the cleanup job (every 15 minutes) cancels any unpaid order whose hold ran out, in case a notification never arrives.
+- `GET /orders` lists paid orders only; `GET /orders/{id}` returns any of the customer's orders, which is how the confirmation page follows a payment until Stripe confirms it.
+
+### Trying it locally
+
+1. Create a free Stripe account (it starts in test mode) and copy the **secret key** (`sk_test_...`) from *Developers → API keys* into `Stripe:SecretKey`.
+2. Install the [Stripe CLI](https://docs.stripe.com/stripe-cli), run `stripe login`, then keep this running while you test:
+   ```bash
+   stripe listen --events checkout.session.completed,checkout.session.expired,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed --forward-to localhost:5152/api/v1/payments/stripe/webhook
+   ```
+   It prints a `whsec_...` secret: set it as `Stripe:WebhookSecret` and restart the API.
+3. Check out from the storefront and pay with the test card `4242 4242 4242 4242` (any future date, any CVC).
+
+In production, add a webhook endpoint in the Stripe dashboard pointing at `https://<api>/api/v1/payments/stripe/webhook` with the events `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded` and `checkout.session.async_payment_failed`, and set its signing secret as `Stripe__WebhookSecret` on Render.
 

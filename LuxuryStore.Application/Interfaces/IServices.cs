@@ -83,3 +83,36 @@ public interface ICartService
     /// <summary>Moves a guest bag into the user's bag (on sign-in) and deletes it.</summary>
     Task MergeGuestCartAsync(Guid userId, string guestToken, CancellationToken cancellationToken = default);
 }
+
+/// <summary>A customer's address book.</summary>
+public interface IAddressService
+{
+    Task<IReadOnlyList<AddressDto>> GetAllAsync(Guid userId, CancellationToken cancellationToken = default);
+    Task<AddressDto> CreateAsync(Guid userId, SaveAddressDto dto, CancellationToken cancellationToken = default);
+    Task<AddressDto> UpdateAsync(Guid userId, Guid addressId, SaveAddressDto dto, CancellationToken cancellationToken = default);
+    Task DeleteAsync(Guid userId, Guid addressId, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Placing orders and following their payment.</summary>
+public interface ICheckoutService
+{
+    /// <summary>
+    /// Turns the customer's bag into an order: checks it, holds the stock,
+    /// and opens the payment page. Any earlier unpaid order of theirs is
+    /// cancelled first (its stock goes back).
+    /// </summary>
+    Task<CheckoutStartedDto> StartAsync(Guid userId, StartCheckoutDto dto, CancellationToken cancellationToken = default);
+
+    /// <summary>Applies a verified payment notification (idempotent: repeats are no-ops).</summary>
+    Task HandlePaymentEventAsync(PaymentEvent paymentEvent, CancellationToken cancellationToken = default);
+
+    /// <summary>Cancels unpaid orders whose hold ran out and gives their stock back. Returns how many.</summary>
+    Task<int> CancelExpiredOrdersAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>A customer's orders.</summary>
+public interface IOrderService
+{
+    Task<PagedResult<OrderSummaryDto>> GetPlacedAsync(Guid userId, OrderQueryParams query, CancellationToken cancellationToken = default);
+    Task<OrderDto> GetAsync(Guid userId, Guid orderId, CancellationToken cancellationToken = default);
+}

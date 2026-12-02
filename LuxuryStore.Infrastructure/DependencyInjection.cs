@@ -1,4 +1,5 @@
 using LuxuryStore.Application.Interfaces;
+using LuxuryStore.Infrastructure.Payments;
 using LuxuryStore.Infrastructure.Persistence;
 using LuxuryStore.Infrastructure.Repositories;
 using LuxuryStore.Infrastructure.Security;
@@ -62,6 +63,21 @@ public static class DependencyInjection
         // once from options), so a single shared instance is fine.
         services.Configure<StorageOptions>(configuration.GetSection(StorageOptions.SectionName));
         services.AddSingleton<IImageUrlResolver, ImageUrlResolver>();
+
+        // Stripe Checkout behind IPaymentGateway. StorefrontUrl falls back to
+        // the first FRONTEND_URL (already set on Render), so production needs
+        // only the two secrets. Missing keys don't stop the API from starting:
+        // the gateway answers 503 when checkout is used.
+        services.Configure<StripeOptions>(configuration.GetSection(StripeOptions.SectionName));
+        services.PostConfigure<StripeOptions>(stripe =>
+        {
+            if (string.IsNullOrWhiteSpace(stripe.StorefrontUrl))
+                stripe.StorefrontUrl = (configuration["FRONTEND_URL"] ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .FirstOrDefault() ?? string.Empty;
+        });
+        // Scoped like the services that use it; the Stripe client inside is created lazily.
+        services.AddScoped<IPaymentGateway, StripePaymentGateway>();
 
         // Only resolved when the app is started with --seed (see Program.cs).
         services.AddScoped<CatalogSeeder>();

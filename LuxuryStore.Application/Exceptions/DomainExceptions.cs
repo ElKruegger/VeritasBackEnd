@@ -23,3 +23,15 @@ public class ConflictException(string message) : Exception(message);
 /// enumerate which emails are registered.
 /// </summary>
 public class UnauthorizedException(string message) : Exception(message);
+
+/// <summary>
+/// Thrown when the payment provider can't be reached or isn't configured.
+/// Mapped to a 503 response: the request was fine, try again later.
+/// </summary>
+public class PaymentUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>
+/// Thrown when a webhook's signature doesn't match: it wasn't sent by the
+/// payment provider (or was altered). Mapped to a 400 response.
+/// </summary>
+public class InvalidWebhookException(string message, Exception? inner = null) : Exception(message, inner);

@@ -44,6 +44,7 @@
          error for a different reason. -->
     <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.15" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
+    <PackageReference Include="Stripe.net" Version="53.2.0" />
     <!-- Security floors for transitive crypto packages (pulled in by the
          JwtBearer / EF Core chain). History: 10.0.10 fixed CVE-2026-50648
          (GHSA-23rf-6693-g89p); 10.0.13 (.NET October 2026 security update)

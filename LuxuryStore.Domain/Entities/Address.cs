@@ -11,12 +11,20 @@ namespace LuxuryStore.Domain.Entities;
 /// </summary>
 public class Address : BaseEntity
 {
+    /// <summary>Who receives the parcel (may differ from the account holder: a gift).</summary>
+    public string RecipientName { get; set; } = string.Empty;
+
     public string Line1 { get; set; } = string.Empty;
     public string? Line2 { get; set; }
     public string City { get; set; } = string.Empty;
     public string State { get; set; } = string.Empty;
     public string PostalCode { get; set; } = string.Empty;
+    /// <summary>ISO 3166-1 alpha-2 code ("US", "GB"), from the list Véritas ships to.</summary>
     public string Country { get; set; } = string.Empty;
+
+    /// <summary>For the courier; optional.</summary>
+    public string? Phone { get; set; }
+
     public bool IsDefault { get; set; }
 
     public Guid UserId { get; set; }
