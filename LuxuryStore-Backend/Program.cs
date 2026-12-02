@@ -176,8 +176,7 @@ try
     // which has NO partition key: it was one single shared bucket for the
     // whole internet, so 5 login attempts from anyone locked everyone else
     // out for the rest of the minute. AddPolicy + RateLimitPartition is the
-    // per-key form. Checkout gets its own policy once that endpoint exists
-    // (brief 7.4), partitioned per user id for authenticated callers.
+    // per-key form. Checkout has its own policy, partitioned per user id.
     builder.Services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -206,6 +205,22 @@ try
                 {
                     Window = TimeSpan.FromMinutes(1),
                     PermitLimit = 30,
+                    QueueLimit = 0
+                }));
+
+        // Starting a checkout holds stock and opens a page at Stripe, so it
+        // is limited per account (the endpoint requires one): a script can't
+        // keep pieces out of stock or flood Stripe. 10 a minute is far more
+        // than anyone going back and forth from the payment page needs.
+        options.AddPolicy("checkout", httpContext =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: httpContext.User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+                              ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                              ?? "unknown",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    Window = TimeSpan.FromMinutes(1),
+                    PermitLimit = 10,
                     QueueLimit = 0
                 }));
     });
@@ -245,7 +260,7 @@ try
         options.IncludeSubDomains = true;
     });
 
-    // Deletes expired refresh tokens and idle guest bags every few hours (see the class).
+    // Every 15 minutes: deletes expired refresh tokens and idle guest bags, cancels unpaid orders whose hold ran out (see the class).
     builder.Services.AddHostedService<LuxuryStore_Backend.BackgroundServices.ExpiredDataCleanupService>();
 
     var app = builder.Build();
@@ -330,9 +345,12 @@ try
     // string[] would be spread into one argument per origin.
     app.UseMiddleware<OriginValidationMiddleware>((object)allowedOrigins);
 
+    // Authentication first: it only reads the access token (no database),
+    // and the "checkout" rate-limit policy partitions by the signed-in user.
+    app.UseAuthentication();
+
     app.UseRateLimiter();
 
-    app.UseAuthentication();
     app.UseAuthorization();
 
     app.MapControllers();

@@ -8,7 +8,11 @@ public class ProductVariantConfiguration : IEntityTypeConfiguration<ProductVaria
 {
     public void Configure(EntityTypeBuilder<ProductVariant> builder)
     {
-        builder.ToTable("ProductVariants");
+        // Stock is held by checkout with a conditional UPDATE that never goes
+        // below zero (OrderRepository.TryReserveStockAsync); the constraint is
+        // the database's own guarantee that nothing else ever does either.
+        builder.ToTable("ProductVariants", table =>
+            table.HasCheckConstraint("CK_ProductVariants_StockQuantity", "\"StockQuantity\" >= 0"));
         builder.HasKey(v => v.Id);
 
         builder.Property(v => v.Sku).IsRequired().HasMaxLength(50);

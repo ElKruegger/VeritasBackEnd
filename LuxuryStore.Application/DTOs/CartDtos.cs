@@ -26,6 +26,12 @@ public class CartDto
 
     public decimal Subtotal { get; set; }
 
+    /// <summary>What shipping this bag would cost (free from CheckoutRules.FreeShippingThreshold).</summary>
+    public decimal ShippingCost { get; set; }
+
+    /// <summary>Subtotal plus shipping: what checkout would charge today.</summary>
+    public decimal Total { get; set; }
+
     /// <summary>True when a line can't be bought as it is (sold out, fewer left, withdrawn).</summary>
     public bool HasUnavailableItems { get; set; }
 }

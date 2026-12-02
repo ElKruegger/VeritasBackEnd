@@ -126,11 +126,7 @@ public static class MappingExtensions
     {
         var variant = item.ProductVariant;
         var product = variant.Product;
-        var image = product.Images
-            .OrderBy(i => i.VariantId != variant.Id) // this size's own shot first
-            .ThenBy(i => i.VariantId.HasValue)       // then product-wide shots
-            .ThenBy(i => i.SortOrder)
-            .FirstOrDefault();
+        var image = variant.LineImage();
         var unitPrice = variant.PriceOverride ?? product.BasePrice;
         var maxQuantity = CartRules.Limit(variant);
 
@@ -156,12 +152,125 @@ public static class MappingExtensions
     public static CartDto ToCartDto(this IEnumerable<CartItem> items, IImageUrlResolver urls)
     {
         var lines = items.Select(i => i.ToDto(urls)).ToList();
+        var subtotal = lines.Sum(l => l.LineTotal);
+        var shipping = CheckoutRules.ShippingCostFor(subtotal);
         return new CartDto
         {
             Items = lines,
             ItemCount = lines.Sum(l => l.Quantity),
-            Subtotal = lines.Sum(l => l.LineTotal),
+            Subtotal = subtotal,
+            ShippingCost = shipping,
+            Total = subtotal + shipping,
             HasUnavailableItems = lines.Any(l => !l.IsAvailable)
+        };
+    }
+
+    /// <summary>
+    /// The image a bag line shows: this size's own shot first, then
+    /// product-wide shots, in gallery order. Expects the product's Images.
+    /// </summary>
+    public static ProductImage? LineImage(this ProductVariant variant) =>
+        variant.Product.Images
+            .OrderBy(i => i.VariantId != variant.Id)
+            .ThenBy(i => i.VariantId.HasValue)
+            .ThenBy(i => i.SortOrder)
+            .FirstOrDefault();
+
+    public static AddressDto ToDto(this Address address) => new()
+    {
+        Id = address.Id,
+        RecipientName = address.RecipientName,
+        Line1 = address.Line1,
+        Line2 = address.Line2,
+        City = address.City,
+        State = address.State,
+        PostalCode = address.PostalCode,
+        Country = address.Country,
+        Phone = address.Phone,
+        IsDefault = address.IsDefault
+    };
+
+    /// <summary>Copies the fields of a SaveAddressDto onto an address (all but IsDefault).</summary>
+    public static void Apply(this Address address, SaveAddressDto dto)
+    {
+        address.RecipientName = dto.RecipientName.Trim();
+        address.Line1 = dto.Line1.Trim();
+        address.Line2 = string.IsNullOrWhiteSpace(dto.Line2) ? null : dto.Line2.Trim();
+        address.City = dto.City.Trim();
+        address.State = dto.State.Trim();
+        address.PostalCode = dto.PostalCode.Trim();
+        address.Country = dto.Country;
+        address.Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim();
+    }
+
+    /// <summary>The address as an order keeps it: a copy.</summary>
+    public static ShippingAddress ToShippingAddress(this Address address) => new()
+    {
+        RecipientName = address.RecipientName,
+        Line1 = address.Line1,
+        Line2 = address.Line2,
+        City = address.City,
+        State = address.State,
+        PostalCode = address.PostalCode,
+        Country = address.Country,
+        Phone = address.Phone
+    };
+
+    // Expects the order's Items to be loaded.
+    public static OrderDto ToDto(this Order order, IImageUrlResolver urls) => new()
+    {
+        Id = order.Id,
+        Number = order.Number,
+        Status = order.Status,
+        CreatedAt = order.CreatedAt,
+        PaidAt = order.PaidAt,
+        CancelledAt = order.CancelledAt,
+        Subtotal = order.Subtotal,
+        ShippingCost = order.ShippingCost,
+        Total = order.Total,
+        ShippingAddress = new ShippingAddressDto
+        {
+            RecipientName = order.ShippingAddress.RecipientName,
+            Line1 = order.ShippingAddress.Line1,
+            Line2 = order.ShippingAddress.Line2,
+            City = order.ShippingAddress.City,
+            State = order.ShippingAddress.State,
+            PostalCode = order.ShippingAddress.PostalCode,
+            Country = order.ShippingAddress.Country,
+            Phone = order.ShippingAddress.Phone
+        },
+        Items = order.Items
+            .OrderBy(i => i.CreatedAt)
+            .Select(i => new OrderItemDto
+            {
+                Id = i.Id,
+                ProductSlug = i.ProductSlug,
+                ProductName = i.ProductName,
+                BrandName = i.BrandName,
+                Size = i.Size,
+                ImageUrl = i.ImagePath is null ? null : urls.Resolve(i.ImagePath, i.ImageAltText ?? i.ProductName),
+                ImageAltText = i.ImageAltText,
+                UnitPrice = i.UnitPrice,
+                Quantity = i.Quantity,
+                LineTotal = i.LineTotal
+            })
+            .ToList()
+    };
+
+    // Expects the order's Items to be loaded.
+    public static OrderSummaryDto ToSummaryDto(this Order order, IImageUrlResolver urls)
+    {
+        var first = order.Items.OrderBy(i => i.CreatedAt).FirstOrDefault();
+        return new OrderSummaryDto
+        {
+            Id = order.Id,
+            Number = order.Number,
+            Status = order.Status,
+            CreatedAt = order.CreatedAt,
+            Total = order.Total,
+            ItemCount = order.Items.Sum(i => i.Quantity),
+            ImageUrl = first?.ImagePath is null ? null : urls.Resolve(first.ImagePath, first.ImageAltText ?? first.ProductName),
+            ImageAltText = first?.ImageAltText
         };
     }
 }
