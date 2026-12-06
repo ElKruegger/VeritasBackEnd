@@ -372,3 +372,8 @@ finally
 {
     Log.CloseAndFlush();
 }
+
+// The compiler generates Program for the top-level statements above as an
+// internal class; this makes it public so the integration tests can start
+// the whole API with WebApplicationFactory<Program>.
+public partial class Program;
