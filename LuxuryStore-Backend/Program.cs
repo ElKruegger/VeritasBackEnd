@@ -314,11 +314,15 @@ try
     // error responses produced by UseExceptionHandler — carries them.
     app.UseSecurityHeaders();
 
-    app.UseExceptionHandler();
-
     // Structured per-request logs (method, path, status, elapsed) without a
-    // bespoke logging middleware.
+    // bespoke logging middleware. Outside UseExceptionHandler on purpose: it
+    // must log the status the client actually got. Inside, every expected
+    // NotFound/Unauthorized exception passed through it on its way to the
+    // handler and was logged as an Error "responded 500" with a stack trace,
+    // burying the real 500s (which GlobalExceptionHandler logs itself).
     app.UseSerilogRequestLogging();
+
+    app.UseExceptionHandler();
 
     // Configure the HTTP request pipeline.
     if (app.Environment.IsDevelopment())
