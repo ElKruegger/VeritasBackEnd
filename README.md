@@ -33,8 +33,10 @@ LuxuryStore-Backend/            (repository root)
 │                               catalog seeder.
 ├── LuxuryStore-Backend         API host: controllers, Program.cs, middleware,
 │                               filters, authorization policies.
-└── LuxuryStore.UnitTests       Unit tests for the Application and
-                                Infrastructure layers.
+├── LuxuryStore.UnitTests       Unit tests for the Application and
+│                               Infrastructure layers.
+└── LuxuryStore.IntegrationTests  Security tests against the whole API and a
+                                real PostgreSQL (Testcontainers).
 ```
 
 Dependencies point inwards only: API → Application/Infrastructure → Domain. Application never references Infrastructure.
@@ -109,13 +111,33 @@ The unit test suite runs without a database or network and covers:
 - **Security primitives**: JWT claims, algorithm and lifetime, minimum signing-key length, refresh-token hashing.
 - **Image URL resolution**: bucket URLs, escaping and placeholders.
 
+### Security integration tests
+
+`LuxuryStore.IntegrationTests` starts the real API in memory (`WebApplicationFactory<Program>`: the same middleware, authentication, rate limits and CSRF check as production) against a throwaway PostgreSQL that [Testcontainers](https://dotnet.testcontainers.org/) runs in Docker, migrated and seeded like a deploy. Docker must be running. Stripe is never called: a fake gateway makes up payment pages, while webhook signatures are checked by the real code.
+
+```bash
+dotnet test --project LuxuryStore.IntegrationTests
+```
+
+Each test plays an attacker over real HTTP and then checks the database, not just the status code:
+
+- **Access control**: every endpoint outside an explicit public list requires a signed-in user (read from the endpoint metadata, so a new controller without `[Authorize]` fails the tests), answers 401 to anonymous visitors, and every admin endpoint answers 403 to customers.
+- **IDOR**: another customer's orders, addresses and bag lines answer 404, exactly like ids that don't exist, and stay unchanged.
+- **Privilege escalation**: asking for the Admin role at sign-up, editing the role in the token, `alg: none` tokens and tokens signed with another key.
+- **Price tampering**: prices and totals sent by the client are ignored; the order and the payment page use the catalog's prices. Nonsense quantities (0, negative, overflow, decimals, strings) are refused.
+- **Forged payments**: unsigned, wrongly signed, edited and replayed webhooks are refused; a genuine signature with the wrong amount or another payment page leaves the order unpaid.
+- **CSRF**: state changes from another site's Origin or Referer are refused, including logout.
+- **Brute force**: the per-IP rate limit, an account lockout that holds across many IPs, and identical answers for a locked account, a wrong password and an unknown email.
+- **SQL injection**: injection payloads and LIKE wildcards in the catalog search are only searched for.
+
 ## Continuous integration
 
 Every pull request into `developer` or `main`, and every push to those branches, runs the [CI workflow](.github/workflows/ci.yml):
 
 1. Restore and build the solution in Release configuration.
 2. Run the unit test suite.
-3. Audit direct and transitive NuGet packages; the run fails on any High or Critical vulnerability.
+3. Run the security integration tests (Docker is available on the GitHub runner).
+4. Audit direct and transitive NuGet packages; the run fails on any High or Critical vulnerability.
 
 Dependabot opens weekly pull requests for NuGet packages and GitHub Actions, and each of them goes through the same pipeline.
 

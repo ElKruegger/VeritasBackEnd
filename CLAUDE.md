@@ -8,15 +8,14 @@ Véritas is a portfolio-grade luxury menswear and lifestyle e-commerce platform 
 Stack: ASP.NET Core Web API on .NET 10 (this repo) · Next.js 16 + TypeScript + Tailwind storefront (separate repo, VeritasFrontEnd) · PostgreSQL on Supabase · Supabase Storage for product images · Stripe Checkout (test mode) · MailKit SMTP (planned) · Docker image deployed to Render · frontend on Vercel · GitHub Actions for CI/CD.
 
 ## Current state
-Done: catalog (brands, categories, products, variants, images) with filters, size/in-stock filter, sorting, filter facets, related products and paging · auth (register, login, refresh-token rotation with reuse detection, logout, me) in httpOnly `SameSite=Lax` cookies, used by the storefront through its `/api/*` proxy · roles (`Customer`/`Admin`) with an `AdminOnly` policy on every catalog write · FluentValidation · CORS · CSRF origin validation · rate limiting on auth (per visitor IP, relayed by the storefront with a shared secret) · Serilog · RLS on every table · idempotent demo seed (27 products) · security headers + HSTS · account lockout (5 failures → 15 min) · login user-enumeration hardening · background cleanup (expired refresh tokens, idle guest bags, unpaid orders whose stock hold ran out) · exact OpenAPI contract (strict numbers, enums by name, non-nullable properties required) consumed by the storefront's generated types · shopping bag (guest bag in an httpOnly cookie, merged on sign-in, totals recomputed by the API) · address book · checkout with Stripe Checkout (stock held by conditional UPDATEs, signature-verified idempotent webhook, order snapshot, flat shipping rule) · order history · 231 unit tests · CI workflow · Dockerfile + docker-compose · CD workflow (GHCR image → `--migrate` on Supabase → Render deploy hook), proven on main.
+Done: catalog (brands, categories, products, variants, images) with filters, size/in-stock filter, sorting, filter facets, related products and paging · auth (register, login, refresh-token rotation with reuse detection, logout, me) in httpOnly `SameSite=Lax` cookies, used by the storefront through its `/api/*` proxy · roles (`Customer`/`Admin`) with an `AdminOnly` policy on every catalog write · FluentValidation · CORS · CSRF origin validation · rate limiting on auth (per visitor IP, relayed by the storefront with a shared secret) · Serilog · RLS on every table · idempotent demo seed (27 products) · security headers + HSTS · account lockout (5 failures → 15 min) · login user-enumeration hardening · background cleanup (expired refresh tokens, idle guest bags, unpaid orders whose stock hold ran out) · exact OpenAPI contract (strict numbers, enums by name, non-nullable properties required) consumed by the storefront's generated types · shopping bag (guest bag in an httpOnly cookie, merged on sign-in, totals recomputed by the API) · address book · checkout with Stripe Checkout (stock held by conditional UPDATEs, signature-verified idempotent webhook, order snapshot, flat shipping rule) · order history · 231 unit tests · 48 security integration tests (WebApplicationFactory + Testcontainers PostgreSQL) · CI workflow · Dockerfile + docker-compose · CD workflow (GHCR image → `--migrate` on Supabase → Render deploy hook), proven on main.
 
 Not set up yet: the Render service and the `RENDER_DEPLOY_HOOK_URL` secret — until then the CD deploy job is skipped with a warning. `Keep API warm` pings the deployed API every 10 minutes once `API_PUBLIC_URL` is set.
 
 Roadmap, in order:
 1. Deploy: create the Render service and the `production` environment secrets, set `API_PUBLIC_URL` for the keep-warm workflow, merge developer into main.
 2. Password reset via email (MailKit) → email confirmation on registration → order confirmation email.
-3. Integration tests (WebApplicationFactory + Testcontainers PostgreSQL).
-4. Later: Redis (HybridCache for the catalog, idempotency keys), RabbitMQ with the Outbox pattern and a Node.js worker for order emails.
+3. Later: Redis (HybridCache for the catalog, idempotency keys), RabbitMQ with the Outbox pattern and a Node.js worker for order emails.
 Open security backlog: least-privilege DB role (the API connects as `postgres`), registration still answers 409 for a taken email (fixed by email confirmation in step 2).
 
 ## Layout (Clean Architecture — dependencies point inwards only)
@@ -25,11 +24,13 @@ Open security backlog: least-privilege DB role (the API connects as `postgres`),
 - `LuxuryStore.Infrastructure` — `AppDbContext`, `Persistence/Configurations` (one `IEntityTypeConfiguration<T>` per entity), `Migrations/`, repositories + `UnitOfWork`, `Security/TokenService`, `Storage/ImageUrlResolver`, `Persistence/Seed/CatalogSeeder`.
 - `LuxuryStore-Backend` — controllers (thin, no try/catch), `Program.cs`, `Middleware/GlobalExceptionHandler`, `Middleware/OriginValidationMiddleware` (CSRF), `Filters/FluentValidationFilter`, `Authorization/Policies`, `Contract/` (JSON rules and OpenAPI transformers).
 - `LuxuryStore.UnitTests` — xUnit v3 + NSubstitute + Shouldly; folders mirror the layer under test. No database, no network.
+- `LuxuryStore.IntegrationTests` — the whole API (`WebApplicationFactory<Program>`, environment `Testing`, no user-secrets) against a Testcontainers PostgreSQL; needs Docker. `Infrastructure/VeritasApiFactory` is one assembly fixture for the run (Serilog's bootstrap logger can only be frozen once per process); `Visitor` is one browser (own cookies, own IP relayed with the storefront proxy secret so rate limits don't collide); `FakePaymentGateway` replaces Stripe but keeps the real webhook signature check. `Security/` holds the attacker tests.
 
 ## Commands (repo root)
 ```
 dotnet build LuxuryStore-Backend.slnx
-dotnet test                                                          # Microsoft.Testing.Platform via global.json
+dotnet test                                                          # Microsoft.Testing.Platform via global.json (integration tests need Docker running)
+dotnet test --project LuxuryStore.UnitTests                          # unit tests only, no Docker
 dotnet run --project LuxuryStore-Backend --launch-profile https      # https://localhost:7214, Scalar at /scalar
 dotnet run --project LuxuryStore-Backend -- --migrate --seed         # one-shot: apply migrations, load demo catalog, exit
 dotnet ef migrations add <Name> --project LuxuryStore.Infrastructure --startup-project LuxuryStore-Backend
@@ -66,6 +67,7 @@ A change is finished only when `dotnet build LuxuryStore-Backend.slnx` has 0 err
 - The OpenAPI document is the storefront's contract: the frontend generates its TypeScript types from it. Renaming or removing a DTO property, or making one nullable, is a breaking change for the frontend. JSON rules live in `Contract/ApiJson.cs` and apply to both serializer option sets (controllers and OpenAPI) — never configure one without the other.
 - Prices: `numeric(10,2)`, USD only. Server always recalculates totals — never trust client prices.
 - Package versions: shared `Microsoft.Extensions.*` floors are floating (`[10.0.12,)`) to avoid NU1605 downgrade errors. `System.Security.Cryptography.Xml`/`Pkcs` are pinned to `[10.0.13,)` for security fixes.
+- A new endpoint is either protected or added on purpose to `PublicEndpoints` in `IntegrationTests/Security/EndpointAccessTests.cs`; a new security rule gets an integration test in `Security/` that checks the database, not only the status code. Integration tests never share accounts: each creates its own with `api.NewVisitor().SignUpAsync()`.
 - Every new business rule or bug fix comes with a unit test. Tests are named as sentences (`Reusing_an_already_rotated_token_revokes_every_session_of_the_user`) and pass `TestHelpers.Ct` to async calls.
 - Do not add VSTest-only packages (`Microsoft.NET.Test.Sdk`, `xunit.runner.visualstudio`, `coverlet.collector`) — VSTest is not supported for xUnit v3 on the .NET 10 SDK.
 - CI (`.github/workflows/ci.yml`) must stay green: build, tests, and the NuGet vulnerability audit (fails on High/Critical). XML comments in `.csproj` files must not contain `--`.
