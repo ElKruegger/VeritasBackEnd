@@ -109,7 +109,11 @@ public sealed class EmailService(
                 new EmailMessage(user.Email, $"{user.FirstName} {user.LastName}".Trim(), subject, html, text),
                 cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // Not "ex is not OperationCanceledException": HttpClient reports its
+        // own timeout as a TaskCanceledException, and a slow provider is a
+        // delivery problem like any other. Only a cancelled request (the
+        // caller gave up) is let through.
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             // See IEmailService: delivery problems never fail the request.
             logger.LogError(ex, "Could not send \"{Subject}\" to user {UserId}", subject, user.Id);
