@@ -75,6 +75,36 @@ public class EmailServiceTests
         _transport.SendAsync(Arg.Any<EmailMessage>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new HttpRequestException("Brevo answered 401")));
 
-        await Should.NotThrowAsync(() => _sut.SendEmailConfirmationAsync(Customer(), "token", Ct));
+        (await Record.ExceptionAsync(() => _sut.SendEmailConfirmationAsync(Customer(), "token", Ct))).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_provider_that_times_out_does_not_reach_the_caller_either()
+    {
+        // HttpClient's timeout surfaces as a TaskCanceledException, though
+        // nobody cancelled the request: it must not fail a registration or
+        // a payment webhook.
+        _transport.SendAsync(Arg.Any<EmailMessage>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 10 seconds elapsing.",
+                new TimeoutException())));
+
+        // Record.ExceptionAsync, not Should.NotThrowAsync: a cancellation
+        // ends the task as Canceled rather than Faulted, and Shouldly's
+        // check lets a Canceled task through, so it would hide this very bug.
+        var thrown = await Record.ExceptionAsync(() => _sut.SendOrderReceiptAsync(Customer(), new Order(), Ct));
+
+        thrown.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_request_the_caller_cancelled_is_still_cancelled()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        _transport.SendAsync(Arg.Any<EmailMessage>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromCanceled(cancelled.Token));
+
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            _sut.SendEmailConfirmationAsync(Customer(), "token", cancelled.Token));
     }
 }
