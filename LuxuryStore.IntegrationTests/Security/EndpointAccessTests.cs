@@ -39,6 +39,7 @@ public class EndpointAccessTests(VeritasApiFactory api)
         "POST api/v1/auth/login",
         "POST api/v1/auth/refresh",
         "POST api/v1/auth/logout",
+        "POST api/v1/auth/confirm-email", // the token in the link is the proof
         // Stripe: trusted only through its signature (PaymentWebhookTests).
         "POST api/v1/payments/stripe/webhook",
         // Render's health check.

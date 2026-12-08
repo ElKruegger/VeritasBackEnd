@@ -88,4 +88,18 @@ public class TokenServiceTests
         hash.Length.ShouldBe(64);
         hash.ShouldMatch("^[0-9A-F]+$");
     }
+
+    [Fact]
+    public void Email_link_tokens_are_random_256_bit_and_safe_in_a_url()
+    {
+        var service = Service();
+
+        var first = service.GenerateLinkToken();
+        var second = service.GenerateLinkToken();
+
+        first.ShouldNotBe(second);
+        first.ShouldMatch("^[A-Za-z0-9_-]+$"); // Base64Url: no +, / or = to escape
+        Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(first).Length.ShouldBe(32);
+        service.HashToken(first).ShouldNotBe(first);
+    }
 }

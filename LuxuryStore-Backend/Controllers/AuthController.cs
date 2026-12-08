@@ -1,7 +1,6 @@
-using System.IdentityModel.Tokens.Jwt;
 using LuxuryStore.Application.DTOs;
 using LuxuryStore.Application.Interfaces;
-using LuxuryStore.Infrastructure.Security;
+using LuxuryStore_Backend.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -88,26 +87,35 @@ public class AuthController(
     [Authorize]
     [ProducesResponseType<UserDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public ActionResult<UserDto> Me()
+    public async Task<ActionResult<UserDto>> Me(CancellationToken cancellationToken) =>
+        // Read from the database, not from the access token's claims: those
+        // were written up to 15 minutes ago, and "is the email confirmed?"
+        // must change the moment the customer opens the link.
+        Ok(await authService.GetCurrentUserAsync(User.UserId(), cancellationToken));
+
+    /// <summary>
+    /// Opens an email-confirmation link. Public: the link may be opened in
+    /// another browser (or on the phone) than the one that is signed in;
+    /// the token itself proves the inbox. Rate-limited like sign-in, so
+    /// tokens can't be guessed at speed (they are 256-bit anyway).
+    /// </summary>
+    [HttpPost("confirm-email")]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType<UserDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<UserDto>> ConfirmEmail(ConfirmEmailDto dto, CancellationToken cancellationToken) =>
+        Ok(await authService.ConfirmEmailAsync(dto.Token, cancellationToken));
+
+    /// <summary>Sends a new confirmation link to the signed-in customer. Rate-limited: each call sends an email.</summary>
+    [HttpPost("resend-confirmation")]
+    [Authorize]
+    [EnableRateLimiting("auth")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> ResendConfirmation(CancellationToken cancellationToken)
     {
-        // Populated straight from the validated JWT's claims (see
-        // TokenService.GenerateAccessToken) — no database round trip needed
-        // just to answer "who is currently logged in". Short claim names
-        // work here because Program.cs sets MapInboundClaims = false.
-        var id = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
-        var email = User.FindFirst(JwtRegisteredClaimNames.Email)?.Value;
-
-        if (!Guid.TryParse(id, out var userId) || email is null)
-            return Unauthorized();
-
-        return Ok(new UserDto
-        {
-            Id = userId,
-            Email = email,
-            FirstName = User.FindFirst(JwtRegisteredClaimNames.GivenName)?.Value ?? string.Empty,
-            LastName = User.FindFirst(JwtRegisteredClaimNames.FamilyName)?.Value ?? string.Empty,
-            Role = User.FindFirst(JwtClaimTypes.Role)?.Value ?? string.Empty
-        });
+        await authService.ResendEmailConfirmationAsync(User.UserId(), cancellationToken);
+        return NoContent();
     }
 
     /// <summary>

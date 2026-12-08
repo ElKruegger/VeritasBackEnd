@@ -13,4 +13,7 @@ public class UserRepository(AppDbContext context) : GenericRepository<User>(cont
 
     public async Task<bool> EmailExistsAsync(string email, Guid? excludeId = null, CancellationToken cancellationToken = default) =>
         await DbSet.AnyAsync(u => u.Email == email.Trim().ToLower() && (excludeId == null || u.Id != excludeId), cancellationToken);
+
+    public async Task<User?> GetByEmailConfirmationTokenHashAsync(string tokenHash, CancellationToken cancellationToken = default) =>
+        await DbSet.FirstOrDefaultAsync(u => u.EmailConfirmationTokenHash == tokenHash, cancellationToken);
 }

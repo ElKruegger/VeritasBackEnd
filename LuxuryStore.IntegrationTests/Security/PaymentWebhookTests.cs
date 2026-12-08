@@ -105,11 +105,38 @@ public class PaymentWebhookTests(VeritasApiFactory api)
         (await StatusOf(order)).ShouldBe(OrderStatus.Paid);
     }
 
-    private async Task<Order> PlacedOrderAsync()
+    [Fact]
+    public async Task A_paid_order_gets_exactly_one_receipt_even_if_Stripe_repeats_the_event()
+    {
+        var (order, customer) = await PlacedOrderWithCustomerAsync();
+        var payload = PaidEvent(order);
+
+        (await PostAsync(payload, Sign(payload))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await PostAsync(payload, Sign(payload))).StatusCode.ShouldBe(HttpStatusCode.OK); // Stripe retries
+
+        var receipt = api.Emails.To(customer.Email).Where(m => m.Subject.Contains(order.Number)).ShouldHaveSingleItem();
+        receipt.Text.ShouldContain($"/account/orders/{order.Id}");
+    }
+
+    [Fact]
+    public async Task A_refused_payment_sends_no_receipt()
+    {
+        var (order, customer) = await PlacedOrderWithCustomerAsync();
+        var payload = PaidEvent(order, amountCents: 100);
+
+        await PostAsync(payload, Sign(payload));
+
+        api.Emails.To(customer.Email).ShouldNotContain(m => m.Subject.Contains(order.Number));
+    }
+
+    private async Task<Order> PlacedOrderAsync() => (await PlacedOrderWithCustomerAsync()).Order;
+
+    private async Task<(Order Order, Visitor Customer)> PlacedOrderWithCustomerAsync()
     {
         var customer = await api.NewVisitor().SignUpAsync();
         var started = await customer.PlaceOrderAsync((await api.PieceAsync()).VariantId);
-        return await api.QueryAsync((db, ct) => db.Orders.AsNoTracking().SingleAsync(o => o.Id == started.OrderId, ct));
+        var order = await api.QueryAsync((db, ct) => db.Orders.AsNoTracking().SingleAsync(o => o.Id == started.OrderId, ct));
+        return (order, customer);
     }
 
     private Task<OrderStatus> StatusOf(Order order) =>

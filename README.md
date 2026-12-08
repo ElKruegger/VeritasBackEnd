@@ -18,6 +18,7 @@ Built with ASP.NET Core on .NET 10 following a layered Clean Architecture, backe
 | Logging | Serilog (structured, console sink) |
 | API documentation | OpenAPI document + Scalar UI (development only) |
 | Images | Supabase Storage (public bucket), metadata in `ProductImages` |
+| Email | Brevo transactional API over HTTPS (email confirmation, order receipts) |
 | Testing | xUnit v3 on Microsoft.Testing.Platform, NSubstitute, Shouldly |
 | CI | GitHub Actions, Dependabot |
 
@@ -113,7 +114,7 @@ The unit test suite runs without a database or network and covers:
 
 ### Security integration tests
 
-`LuxuryStore.IntegrationTests` starts the real API in memory (`WebApplicationFactory<Program>`: the same middleware, authentication, rate limits and CSRF check as production) against a throwaway PostgreSQL that [Testcontainers](https://dotnet.testcontainers.org/) runs in Docker, migrated and seeded like a deploy. Docker must be running. Stripe is never called: a fake gateway makes up payment pages, while webhook signatures are checked by the real code.
+`LuxuryStore.IntegrationTests` starts the real API in memory (`WebApplicationFactory<Program>`: the same middleware, authentication, rate limits and CSRF check as production) against a throwaway PostgreSQL that [Testcontainers](https://dotnet.testcontainers.org/) runs in Docker, migrated and seeded like a deploy. Docker must be running. Stripe is never called: a fake gateway makes up payment pages, while webhook signatures are checked by the real code. No email leaves the machine either: they land in an in-memory outbox, where the tests read them and open their links.
 
 ```bash
 dotnet test --project LuxuryStore.IntegrationTests
@@ -129,6 +130,7 @@ Each test plays an attacker over real HTTP and then checks the database, not jus
 - **CSRF**: state changes from another site's Origin or Referer are refused, including logout.
 - **Brute force**: the per-IP rate limit, an account lockout that holds across many IPs, and identical answers for a locked account, a wrong password and an unknown email.
 - **SQL injection**: injection payloads and LIKE wildcards in the catalog search are only searched for.
+- **Email confirmation**: checkout is refused until the emailed link is opened; made-up, expired and replaced links confirm nothing; one customer's link never confirms another; only a hash of the token is stored; a paid order gets exactly one receipt even when Stripe repeats the event.
 
 ## Continuous integration
 
@@ -199,6 +201,9 @@ docker run --rm -e ConnectionStrings__DefaultConnection="..." veritas-api --migr
 | `Stripe:SecretKey` | `Stripe__SecretKey` | Stripe API key, test mode `sk_test_...` (secret) |
 | `Stripe:WebhookSecret` | `Stripe__WebhookSecret` | Signing secret of the Stripe webhook endpoint, `whsec_...` (secret) |
 | `Stripe:StorefrontUrl` | `Stripe__StorefrontUrl` | Where Stripe sends the customer back; defaults to the first `FRONTEND_URL` |
+| `Email:BrevoApiKey` | `Email__BrevoApiKey` | Brevo API key, `xkeysib-...` (secret). Without it nothing is sent: in Development each email is written to the log instead, links included |
+| `Email:FromAddress`, `Email:FromName` | `Email__FromAddress`, `Email__FromName` | The sender; the address must be verified in Brevo |
+| `Email:StorefrontUrl` | `Email__StorefrontUrl` | Where the links in emails point; defaults to the first `FRONTEND_URL` |
 
 When `Storage:PublicBaseUrl` is empty, product images resolve to neutral placeholders that display each image's alt text, so the catalog renders before real photography is uploaded.
 
@@ -208,7 +213,7 @@ All routes are versioned under `/api/v1`.
 
 | Area | Endpoints | Access |
 |---|---|---|
-| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me` | Public (rate-limited) / authenticated for `me` |
+| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/confirm-email`, `GET /auth/me`, `POST /auth/resend-confirmation` | Public (rate-limited) / authenticated for `me` and `resend-confirmation` |
 | Cart | `GET /cart`, `POST /cart/items`, `PUT /cart/items/{id}`, `DELETE /cart/items/{id}` | Public: a guest bag (httpOnly `cart_token` cookie) or the signed-in customer's; merged on sign-in |
 | Addresses | `GET /addresses`, `POST /addresses`, `PUT /addresses/{id}`, `DELETE /addresses/{id}` | Authenticated (own address book) |
 | Checkout | `POST /checkout` | Authenticated, rate-limited per user |
@@ -247,9 +252,19 @@ GET /api/v1/products?categoryId=...&sort=priceAsc&sizes=UK 8&sizes=UK 9&inStock=
 - Row Level Security is enabled on every table so that Supabase's auto-generated Data API cannot read or write application data. Every migration that creates a table must also enable RLS on it.
 - CORS is restricted to the configured frontend origins.
 - After 5 consecutive wrong passwords an account is locked for 15 minutes. The lock is temporary on purpose, so nobody can lock a customer out permanently.
-- Every failed login (unknown email, wrong password, locked account) returns the same message and takes the same time (a dummy password hash is verified for unknown emails), so the login form cannot be used to discover registered emails. A deactivated account is only reported after the correct password. Registration still answers 409 for a taken email until email confirmation exists.
+- Every failed login (unknown email, wrong password, locked account) returns the same message and takes the same time (a dummy password hash is verified for unknown emails), so the login form cannot be used to discover registered emails. A deactivated account is only reported after the correct password. Registration still answers 409 for a taken email: it signs the new customer in straight away (so a recruiter can try the store without opening an inbox), and a taken email can't pretend to do that.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, a `Content-Security-Policy` that forbids loading anything and being framed, `Referrer-Policy: no-referrer` and a restrictive `Permissions-Policy`; the `Server` header is removed. Outside Development, HTTPS responses also carry `Strict-Transport-Security` (1 year).
 - Expired refresh tokens are deleted by a background job every 6 hours.
+- Checkout requires a confirmed email address (see below). Confirmation links carry a random 256-bit token; only its SHA-256 hash is stored, it expires after 24 hours, and asking for a new link voids the old one.
+
+## Email
+
+Two emails, sent through [Brevo](https://www.brevo.com/)'s transactional API over HTTPS (Render's free instances block outbound SMTP, so not SMTP):
+
+- **Email confirmation.** Registration signs the customer in at once and emails a link to `/account/confirm-email?token=...` on the storefront. Browsing and the bag work right away; checkout answers 403 until the link is opened. The link works in any browser (the token is the proof), stays valid for 24 hours, and `POST /auth/resend-confirmation` sends a new one. Accounts created before this feature were marked confirmed by the migration.
+- **Order receipt.** Sent when the payment webhook marks an order paid, by the one notification that actually changed it, so Stripe's retries never send it twice.
+
+Sending never fails the request that triggered it: a delivery error is logged and the customer can ask for the link again. Customer-typed values (names, address) are HTML-encoded in the templates. Locally, with no `Email:BrevoApiKey`, the emails (and their links) appear in the API's console output.
 
 ### Granting admin access
 

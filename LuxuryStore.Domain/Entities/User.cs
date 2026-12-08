@@ -29,6 +29,15 @@ public class User : BaseEntity
 
     public bool IsLockedOut(DateTime utcNow) => LockoutEndsAt is not null && LockoutEndsAt > utcNow;
 
+    // Email confirmation (see AuthService): when the customer proved the
+    // address is theirs by opening the link we sent; null until then, and
+    // checkout is refused meanwhile. Only a SHA-256 hash of the link's token
+    // is stored, like refresh tokens. Sending a new link replaces it, so an
+    // older link stops working.
+    public DateTime? EmailConfirmedAt { get; set; }
+    public string? EmailConfirmationTokenHash { get; set; }
+    public DateTime? EmailConfirmationTokenExpiresAt { get; set; }
+
     public ICollection<Address> Addresses { get; set; } = new List<Address>();
     public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
 }
