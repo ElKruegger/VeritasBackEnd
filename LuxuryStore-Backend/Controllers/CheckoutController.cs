@@ -24,6 +24,7 @@ public class CheckoutController(ICheckoutService checkoutService) : ControllerBa
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<CheckoutStartedDto>> Start(StartCheckoutDto dto, CancellationToken cancellationToken) =>
         Ok(await checkoutService.StartAsync(User.UserId(), dto, cancellationToken));

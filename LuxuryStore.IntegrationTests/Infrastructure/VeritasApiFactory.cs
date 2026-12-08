@@ -1,4 +1,5 @@
 using LuxuryStore.Application.Interfaces;
+using LuxuryStore.Infrastructure.Email;
 using LuxuryStore.Infrastructure.Persistence;
 using LuxuryStore.Infrastructure.Persistence.Seed;
 using LuxuryStore_Backend.Middleware;
@@ -47,6 +48,9 @@ public sealed class VeritasApiFactory : WebApplicationFactory<Program>, IAsyncLi
     private int _visitors;
 
     public PaymentRecorder Payments { get; } = new();
+
+    /// <summary>Every email the API sent during the run.</summary>
+    public EmailOutbox Emails { get; } = new();
 
     public async ValueTask InitializeAsync()
     {
@@ -97,6 +101,10 @@ public sealed class VeritasApiFactory : WebApplicationFactory<Program>, IAsyncLi
             services.AddSingleton(Payments);
             services.RemoveAll<IPaymentGateway>();
             services.AddScoped<IPaymentGateway, FakePaymentGateway>();
+
+            // No email leaves the machine: they are kept for the tests to read.
+            services.RemoveAll<IEmailTransport>();
+            services.AddSingleton<IEmailTransport>(Emails);
         });
     }
 
@@ -115,7 +123,7 @@ public sealed class VeritasApiFactory : WebApplicationFactory<Program>, IAsyncLi
         client.DefaultRequestHeaders.Add(StorefrontClientIpMiddleware.SecretHeader, ProxySecret);
         client.DefaultRequestHeaders.Add(StorefrontClientIpMiddleware.ClientIpHeader, $"10.{n / 65536 % 256}.{n / 256 % 256}.{n % 256}");
         client.DefaultRequestHeaders.Add("Origin", StorefrontOrigin);
-        return new Visitor(client, cookies);
+        return new Visitor(client, cookies, Emails);
     }
 
     /// <summary>A client with no cookies and no headers at all, for hand-made requests.</summary>

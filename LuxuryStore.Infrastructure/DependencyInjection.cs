@@ -1,4 +1,5 @@
 using LuxuryStore.Application.Interfaces;
+using LuxuryStore.Infrastructure.Email;
 using LuxuryStore.Infrastructure.Payments;
 using LuxuryStore.Infrastructure.Persistence;
 using LuxuryStore.Infrastructure.Repositories;
@@ -78,6 +79,25 @@ public static class DependencyInjection
         });
         // Scoped like the services that use it; the Stripe client inside is created lazily.
         services.AddScoped<IPaymentGateway, StripePaymentGateway>();
+
+        // Emails through Brevo's HTTP API, or into the log while no key is
+        // set (see LogEmailTransport). StorefrontUrl falls back to the first
+        // FRONTEND_URL, like Stripe's, for the links in the emails.
+        services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.SectionName));
+        services.PostConfigure<EmailOptions>(email =>
+        {
+            if (string.IsNullOrWhiteSpace(email.StorefrontUrl))
+                email.StorefrontUrl = (configuration["FRONTEND_URL"] ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .FirstOrDefault() ?? string.Empty;
+        });
+        if (string.IsNullOrWhiteSpace(configuration["Email:BrevoApiKey"]))
+            services.AddSingleton<IEmailTransport, LogEmailTransport>();
+        else
+            // A typed HttpClient from the factory (pooled connections), with
+            // a timeout: a slow provider must not hold a webhook for long.
+            services.AddHttpClient<IEmailTransport, BrevoEmailTransport>(client => client.Timeout = TimeSpan.FromSeconds(10));
+        services.AddScoped<IEmailService, EmailService>();
 
         // Only resolved when the app is started with --seed (see Program.cs).
         services.AddScoped<CatalogSeeder>();
