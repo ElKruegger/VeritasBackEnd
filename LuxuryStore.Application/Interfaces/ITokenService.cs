@@ -19,4 +19,13 @@ public interface ITokenService
 
     /// <summary>SHA-256 hash of a raw refresh token, for storage/lookup in RefreshTokens.TokenHash.</summary>
     string HashRefreshToken(string rawToken);
+
+    /// <summary>
+    /// A random, URL-safe token for a link sent by email (confirm the
+    /// address). Like refresh tokens, only its HashToken is ever stored.
+    /// </summary>
+    string GenerateLinkToken();
+
+    /// <summary>SHA-256 hash (hex) of a raw link token, for storage and lookup.</summary>
+    string HashToken(string rawToken);
 }

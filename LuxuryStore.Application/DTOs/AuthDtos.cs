@@ -28,6 +28,15 @@ public class UserDto
     // operator-only UI. Purely cosmetic on the client: every admin endpoint
     // is still enforced server-side by the AdminOnly policy.
     public string Role { get; set; } = string.Empty;
+
+    /// <summary>False until the customer opens the link we emailed; checkout waits for it.</summary>
+    public bool EmailConfirmed { get; set; }
+}
+
+/// <summary>The token from an email-confirmation link.</summary>
+public class ConfirmEmailDto
+{
+    public string Token { get; set; } = string.Empty;
 }
 
 /// <summary>

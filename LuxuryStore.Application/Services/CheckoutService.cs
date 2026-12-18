@@ -28,15 +28,24 @@ public class CheckoutService(
     IUnitOfWork unitOfWork,
     IPaymentGateway payments,
     IImageUrlResolver urls,
+    IEmailService emails,
     ILogger<CheckoutService> logger) : ICheckoutService
 {
     private const int ExpiredOrdersPerRun = 100;
+
+    public const string EmailNotConfirmedMessage =
+        "Confirm your email address before checking out: open the link we sent you, or ask for a new one from your account.";
 
     public async Task<CheckoutStartedDto> StartAsync(Guid userId, StartCheckoutDto dto, CancellationToken cancellationToken = default)
     {
         var user = await unitOfWork.Users.GetByIdAsync(userId, cancellationToken);
         if (user is null || !user.IsActive)
             throw new UnauthorizedException("Sign in again to check out.");
+
+        // The receipt and any word about the order go to this address, so
+        // it must be one the customer has proved is theirs.
+        if (user.EmailConfirmedAt is null)
+            throw new ForbiddenException(EmailNotConfirmedMessage);
 
         var address = await unitOfWork.Addresses.GetForUserAsync(userId, dto.AddressId, cancellationToken)
             ?? throw new NotFoundException("This address is not in your address book.");
@@ -126,6 +135,11 @@ public class CheckoutService(
                 .ToList();
             await unitOfWork.Carts.RemoveVariantsFromUserCartAsync(order.UserId, variantIds, cancellationToken);
             logger.LogInformation("Order {OrderNumber} paid", order.Number);
+
+            // Only the notification that actually marked it paid sends the
+            // receipt: a repeated one finds the order Paid and stops above.
+            if (await unitOfWork.Users.GetByIdAsync(order.UserId, cancellationToken) is { } customer)
+                await emails.SendOrderReceiptAsync(customer, order, cancellationToken);
         }
         else if (order.Status == OrderStatus.Cancelled)
         {

@@ -117,7 +117,8 @@ public static class MappingExtensions
         Email = user.Email,
         FirstName = user.FirstName,
         LastName = user.LastName,
-        Role = user.Role.ToString()
+        Role = user.Role.ToString(),
+        EmailConfirmed = user.EmailConfirmedAt is not null
     };
 
     // Expects each line's ProductVariant -> Product -> Brand and the

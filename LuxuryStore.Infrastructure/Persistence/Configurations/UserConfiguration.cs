@@ -34,5 +34,11 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         // Existing rows start unlocked with no failed attempts.
         builder.Property(u => u.FailedLoginCount).IsRequired().HasDefaultValue(0);
         builder.Property(u => u.LockoutEndsAt);
+
+        // Hex SHA-256 (64 characters). Unique: a link opens exactly one account.
+        builder.Property(u => u.EmailConfirmationTokenHash).HasMaxLength(64);
+        builder.HasIndex(u => u.EmailConfirmationTokenHash)
+            .IsUnique()
+            .HasFilter("\"EmailConfirmationTokenHash\" IS NOT NULL");
     }
 }

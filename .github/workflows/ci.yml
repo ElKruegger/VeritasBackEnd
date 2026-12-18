@@ -60,7 +60,14 @@ jobs:
       # global.json opts dotnet test into Microsoft.Testing.Platform
       # (required by xUnit v3 on the .NET 10 SDK).
       - name: Unit tests
-        run: dotnet test --solution "$SOLUTION" --configuration Release --no-build
+        run: dotnet test --project LuxuryStore.UnitTests --configuration Release --no-build
+
+      # The whole API in memory against a throwaway PostgreSQL that
+      # Testcontainers starts in Docker (preinstalled on ubuntu-latest):
+      # access control, IDOR, tampered tokens, forged payments, CSRF,
+      # brute force and injection, checked over real HTTP.
+      - name: Integration security tests
+        run: dotnet test --project LuxuryStore.IntegrationTests --configuration Release --no-build
 
       # Fails the run when any direct or transitive package has a known
       # High or Critical vulnerability (e.g. the System.Security.Cryptography
