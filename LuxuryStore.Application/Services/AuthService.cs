@@ -17,8 +17,15 @@ namespace LuxuryStore.Application.Services;
 public class AuthService(
     IUnitOfWork unitOfWork,
     IPasswordHasher<User> passwordHasher,
-    ITokenService tokenService) : IAuthService
+    ITokenService tokenService,
+    IEmailService emails) : IAuthService
 {
+    /// <summary>How long an email-confirmation link works. A new one can be asked for from the account page.</summary>
+    public static readonly TimeSpan EmailConfirmationLinkLifetime = TimeSpan.FromHours(24);
+
+    public const string InvalidConfirmationLinkMessage =
+        "This confirmation link is invalid or has expired. Ask for a new one from your account.";
+
     public async Task<AuthResultDto> RegisterAsync(RegisterDto dto, CancellationToken cancellationToken = default)
     {
         if (await unitOfWork.Users.EmailExistsAsync(dto.Email, cancellationToken: cancellationToken))
@@ -35,11 +42,71 @@ public class AuthService(
             LastName = dto.LastName
         };
         user.PasswordHash = passwordHasher.HashPassword(user, dto.Password);
+        var confirmationToken = NewEmailConfirmationToken(user);
 
         await unitOfWork.Users.AddAsync(user, cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return await IssueTokensAsync(user, cancellationToken);
+        // Signed in straight away (the bag and the catalog don't wait for the
+        // inbox); only checkout needs the confirmed address.
+        var result = await IssueTokensAsync(user, cancellationToken);
+        await emails.SendEmailConfirmationAsync(user, confirmationToken, cancellationToken);
+        return result;
+    }
+
+    public async Task<UserDto> GetCurrentUserAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var user = await unitOfWork.Users.GetByIdAsync(userId, cancellationToken);
+        if (user is null || !user.IsActive)
+            throw new UnauthorizedException("Sign in again.");
+        return user.ToDto();
+    }
+
+    public async Task<UserDto> ConfirmEmailAsync(string token, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+            throw new BadRequestException(InvalidConfirmationLinkMessage);
+
+        var user = await unitOfWork.Users.GetByEmailConfirmationTokenHashAsync(tokenService.HashToken(token), cancellationToken);
+        if (user is null || user.EmailConfirmationTokenExpiresAt is not { } expiresAt || expiresAt <= DateTime.UtcNow)
+            throw new BadRequestException(InvalidConfirmationLinkMessage);
+
+        // The link keeps working until it expires: opening it twice (or the
+        // mail client's preview opening it first) still says "confirmed".
+        // It can only ever confirm the address it was sent to, so there is
+        // nothing to gain from using it again.
+        if (user.EmailConfirmedAt is null)
+        {
+            user.EmailConfirmedAt = DateTime.UtcNow;
+            unitOfWork.Users.Update(user);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        return user.ToDto();
+    }
+
+    public async Task ResendEmailConfirmationAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var user = await unitOfWork.Users.GetByIdAsync(userId, cancellationToken);
+        if (user is null || !user.IsActive)
+            throw new UnauthorizedException("Sign in again.");
+        if (user.EmailConfirmedAt is not null) return;
+
+        var token = NewEmailConfirmationToken(user);
+        unitOfWork.Users.Update(user);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await emails.SendEmailConfirmationAsync(user, token, cancellationToken);
+    }
+
+    /// <summary>
+    /// A new confirmation link for the user: returns the raw token for the
+    /// email and keeps only its hash, replacing (and so voiding) any earlier link.
+    /// </summary>
+    private string NewEmailConfirmationToken(User user)
+    {
+        var token = tokenService.GenerateLinkToken();
+        user.EmailConfirmationTokenHash = tokenService.HashToken(token);
+        user.EmailConfirmationTokenExpiresAt = DateTime.UtcNow.Add(EmailConfirmationLinkLifetime);
+        return token;
     }
 
     /// <summary>

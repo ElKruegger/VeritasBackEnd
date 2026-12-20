@@ -24,6 +24,12 @@ public class ConflictException(string message) : Exception(message);
 /// </summary>
 public class UnauthorizedException(string message) : Exception(message);
 
+/// <summary>Signed in, but not allowed to do this yet (403), e.g. checking out before confirming the email.</summary>
+public class ForbiddenException(string message) : Exception(message);
+
+/// <summary>A request that can't be honoured as sent (400), e.g. an invalid or expired email link.</summary>
+public class BadRequestException(string message) : Exception(message);
+
 /// <summary>
 /// Thrown when the payment provider can't be reached or isn't configured.
 /// Mapped to a 503 response: the request was fine, try again later.

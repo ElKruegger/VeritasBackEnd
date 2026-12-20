@@ -67,7 +67,13 @@ public class TokenService(IConfiguration configuration) : ITokenService
         return (rawToken, DateTime.UtcNow.AddDays(days));
     }
 
-    public string HashRefreshToken(string rawToken) =>
+    public string HashRefreshToken(string rawToken) => HashToken(rawToken);
+
+    // 32 random bytes (256 bits): unguessable, and Base64Url so it travels
+    // in a link's query string without escaping.
+    public string GenerateLinkToken() => Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
+
+    public string HashToken(string rawToken) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
 
     private SymmetricSecurityKey GetSigningKey()

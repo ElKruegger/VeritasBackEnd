@@ -53,6 +53,15 @@ public interface IAuthService
     Task<AuthResultDto> LoginAsync(LoginDto dto, CancellationToken cancellationToken = default);
     Task<AuthResultDto> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default);
     Task LogoutAsync(string refreshToken, CancellationToken cancellationToken = default);
+
+    /// <summary>The signed-in user as stored now (the access token's claims can be minutes old).</summary>
+    Task<UserDto> GetCurrentUserAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Confirms the address an email-confirmation link was sent to. Idempotent while the link is valid.</summary>
+    Task<UserDto> ConfirmEmailAsync(string token, CancellationToken cancellationToken = default);
+
+    /// <summary>Sends a new confirmation link (the previous one stops working); nothing if already confirmed.</summary>
+    Task ResendEmailConfirmationAsync(Guid userId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

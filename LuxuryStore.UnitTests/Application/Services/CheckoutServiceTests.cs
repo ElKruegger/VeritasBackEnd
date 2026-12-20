@@ -26,6 +26,7 @@ public class CheckoutServiceTests
     private readonly IUnitOfWorkTransaction _transaction = Substitute.For<IUnitOfWorkTransaction>();
     private readonly IPaymentGateway _payments = Substitute.For<IPaymentGateway>();
     private readonly IImageUrlResolver _urls = Substitute.For<IImageUrlResolver>();
+    private readonly IEmailService _emails = Substitute.For<IEmailService>();
     private readonly CheckoutService _sut;
 
     private static readonly Guid UserId = Guid.NewGuid();
@@ -51,7 +52,7 @@ public class CheckoutServiceTests
         _unitOfWork.BeginTransactionAsync(Arg.Any<CancellationToken>()).Returns(_transaction);
 
         _users.GetByIdAsync(UserId, Arg.Any<CancellationToken>())
-            .Returns(new User { Id = UserId, Email = "erick@example.com", IsActive = true });
+            .Returns(new User { Id = UserId, Email = "erick@example.com", IsActive = true, EmailConfirmedAt = DateTime.UtcNow });
         _addresses.GetForUserAsync(UserId, _address.Id, Arg.Any<CancellationToken>()).Returns(_address);
         _carts.GetByUserIdAsync(UserId, Arg.Any<CancellationToken>()).Returns(_cart);
         _orders.GetPendingForUserAsync(UserId, Arg.Any<CancellationToken>()).Returns([]);
@@ -63,7 +64,7 @@ public class CheckoutServiceTests
         _payments.ExpireSessionAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
         _urls.Resolve(Arg.Any<string>(), Arg.Any<string>()).Returns(call => "https://img/" + call.ArgAt<string>(0));
 
-        _sut = new CheckoutService(_unitOfWork, _payments, _urls, NullLogger<CheckoutService>.Instance);
+        _sut = new CheckoutService(_unitOfWork, _payments, _urls, _emails, NullLogger<CheckoutService>.Instance);
     }
 
     private static CartItem Line(string name, decimal price, int quantity, int stock = 5, decimal? priceOverride = null)
@@ -165,6 +166,20 @@ public class CheckoutServiceTests
 
         saved!.ShippingCost.ShouldBe(CheckoutRules.StandardShippingCost);
         saved.Total.ShouldBe(120m + CheckoutRules.StandardShippingCost);
+    }
+
+    [Fact]
+    public async Task A_customer_whose_email_is_not_confirmed_cant_check_out()
+    {
+        Bag(Line("714 Folding", 495m, 1));
+        _users.GetByIdAsync(UserId, Arg.Any<CancellationToken>())
+            .Returns(new User { Id = UserId, Email = "erick@example.com", IsActive = true });
+
+        var ex = await Should.ThrowAsync<ForbiddenException>(Start);
+
+        ex.Message.ShouldBe(CheckoutService.EmailNotConfirmedMessage);
+        await _products.DidNotReceiveWithAnyArgs().TryTakeStockAsync(default, default, Ct);
+        await _payments.DidNotReceiveWithAnyArgs().CreateSessionAsync(default!, Ct);
     }
 
     [Fact]
@@ -277,6 +292,8 @@ public class CheckoutServiceTests
         await _orders.Received(1).TryMarkPaidAsync(order.Id, "pi_1", Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
         await _carts.Received(1).RemoveVariantsFromUserCartAsync(
             UserId, Arg.Is<IReadOnlyCollection<Guid>>(ids => ids.SequenceEqual(new[] { variantId })), Arg.Any<CancellationToken>());
+        await _emails.Received(1).SendOrderReceiptAsync(
+            Arg.Is<User>(u => u.Id == UserId), order, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -289,6 +306,7 @@ public class CheckoutServiceTests
         await _sut.HandlePaymentEventAsync(Paid(order), Ct);
 
         await _carts.DidNotReceiveWithAnyArgs().RemoveVariantsFromUserCartAsync(default, default!, Ct);
+        await _emails.DidNotReceiveWithAnyArgs().SendOrderReceiptAsync(default!, default!, Ct);
     }
 
     [Fact]

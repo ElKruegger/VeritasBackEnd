@@ -23,6 +23,7 @@ public class AuthServiceTests
     private readonly IUserRepository _users = Substitute.For<IUserRepository>();
     private readonly IRefreshTokenRepository _refreshTokens = Substitute.For<IRefreshTokenRepository>();
     private readonly ITokenService _tokens = Substitute.For<ITokenService>();
+    private readonly IEmailService _emails = Substitute.For<IEmailService>();
     private readonly PasswordHasher<User> _hasher = new();
     private readonly AuthService _sut;
 
@@ -34,8 +35,10 @@ public class AuthServiceTests
         _tokens.GenerateAccessToken(Arg.Any<User>()).Returns(("access-token", DateTime.UtcNow.AddMinutes(15)));
         _tokens.GenerateRefreshToken().Returns(("new-refresh-token", DateTime.UtcNow.AddDays(14)));
         _tokens.HashRefreshToken(Arg.Any<string>()).Returns(call => "hash:" + call.Arg<string>());
+        _tokens.GenerateLinkToken().Returns("link-token");
+        _tokens.HashToken(Arg.Any<string>()).Returns(call => "hash:" + call.Arg<string>());
 
-        _sut = new AuthService(_unitOfWork, _hasher, _tokens);
+        _sut = new AuthService(_unitOfWork, _hasher, _tokens, _emails);
     }
 
     private User ExistingUser(bool isActive = true, int failedLogins = 0, DateTime? lockoutEndsAt = null)
@@ -335,5 +338,103 @@ public class AuthServiceTests
         stored.RevokedAt.ShouldNotBeNull();
         _refreshTokens.Received(1).Update(stored);
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    // --- Email confirmation ---------------------------------------------
+
+    private User UnconfirmedUser(DateTime? linkExpiresAt = null, DateTime? confirmedAt = null)
+    {
+        var user = ExistingUser();
+        user.EmailConfirmedAt = confirmedAt;
+        user.EmailConfirmationTokenHash = "hash:link-token";
+        user.EmailConfirmationTokenExpiresAt = linkExpiresAt ?? DateTime.UtcNow.AddHours(1);
+        _users.GetByEmailConfirmationTokenHashAsync("hash:link-token", Arg.Any<CancellationToken>()).Returns(user);
+        _users.GetByIdAsync(user.Id, Arg.Any<CancellationToken>()).Returns(user);
+        return user;
+    }
+
+    [Fact]
+    public async Task Registering_emails_a_confirmation_link_and_stores_only_its_hash()
+    {
+        var dto = new RegisterDto { Email = "erick@example.com", Password = Password, FirstName = "Erick", LastName = "Krug" };
+        User? saved = null;
+        _users.When(x => x.AddAsync(Arg.Any<User>(), Arg.Any<CancellationToken>()))
+            .Do(call => saved = call.Arg<User>());
+
+        var result = await _sut.RegisterAsync(dto, Ct);
+
+        saved.ShouldNotBeNull();
+        saved.EmailConfirmedAt.ShouldBeNull();
+        saved.EmailConfirmationTokenHash.ShouldBe("hash:link-token");
+        saved.EmailConfirmationTokenExpiresAt.ShouldNotBeNull().ShouldBeInRange(
+            DateTime.UtcNow.AddHours(23), DateTime.UtcNow.AddHours(25));
+        result.User.EmailConfirmed.ShouldBeFalse();
+        await _emails.Received(1).SendEmailConfirmationAsync(saved, "link-token", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Opening_a_valid_link_confirms_the_email()
+    {
+        var user = UnconfirmedUser();
+
+        var confirmed = await _sut.ConfirmEmailAsync("link-token", Ct);
+
+        confirmed.EmailConfirmed.ShouldBeTrue();
+        user.EmailConfirmedAt.ShouldNotBeNull();
+        await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Opening_the_link_again_still_says_confirmed_without_rewriting_anything()
+    {
+        var confirmedAt = DateTime.UtcNow.AddMinutes(-5);
+        var user = UnconfirmedUser(confirmedAt: confirmedAt);
+
+        var confirmed = await _sut.ConfirmEmailAsync("link-token", Ct);
+
+        confirmed.EmailConfirmed.ShouldBeTrue();
+        user.EmailConfirmedAt.ShouldBe(confirmedAt);
+        await _unitOfWork.DidNotReceive().SaveChangesAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("someone-elses-guess")]
+    public async Task A_link_that_was_never_sent_is_refused(string token)
+    {
+        var ex = await Should.ThrowAsync<BadRequestException>(() => _sut.ConfirmEmailAsync(token, Ct));
+        ex.Message.ShouldBe(AuthService.InvalidConfirmationLinkMessage);
+    }
+
+    [Fact]
+    public async Task An_expired_link_is_refused()
+    {
+        var user = UnconfirmedUser(linkExpiresAt: DateTime.UtcNow.AddMinutes(-1));
+
+        await Should.ThrowAsync<BadRequestException>(() => _sut.ConfirmEmailAsync("link-token", Ct));
+        user.EmailConfirmedAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Asking_for_a_new_link_replaces_the_old_one()
+    {
+        var user = UnconfirmedUser();
+        _tokens.GenerateLinkToken().Returns("newer-link-token");
+
+        await _sut.ResendEmailConfirmationAsync(user.Id, Ct);
+
+        user.EmailConfirmationTokenHash.ShouldBe("hash:newer-link-token");
+        _users.Received(1).Update(user);
+        await _emails.Received(1).SendEmailConfirmationAsync(user, "newer-link-token", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_confirmed_customer_asking_for_a_link_gets_no_email()
+    {
+        var user = UnconfirmedUser(confirmedAt: DateTime.UtcNow);
+
+        await _sut.ResendEmailConfirmationAsync(user.Id, Ct);
+
+        await _emails.DidNotReceiveWithAnyArgs().SendEmailConfirmationAsync(default!, default!, Ct);
     }
 }

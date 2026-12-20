@@ -89,6 +89,9 @@ public interface IUserRepository : IGenericRepository<User>
 {
     Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default);
     Task<bool> EmailExistsAsync(string email, Guid? excludeId = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The user an email-confirmation link was sent to, by the hash of its token; tracked, to be confirmed.</summary>
+    Task<User?> GetByEmailConfirmationTokenHashAsync(string tokenHash, CancellationToken cancellationToken = default);
 }
 
 public interface IRefreshTokenRepository : IGenericRepository<RefreshToken>

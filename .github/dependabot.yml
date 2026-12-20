@@ -1,13 +1,17 @@
-# Weekly pull requests that keep NuGet packages and GitHub Actions up to
-# date. Every Dependabot PR goes through the CI pipeline before it can be
-# merged, so an update that breaks the build or the tests is caught there.
+# Monthly pull requests that keep NuGet packages and GitHub Actions up to
+# date, grouped so a month brings a handful of PRs, not one per package.
+# Every Dependabot PR goes through the CI pipeline before it can be merged.
+#
+# Security fixes don't wait for this schedule: "Dependabot security updates"
+# (repository Settings > Code security) opens them as soon as an advisory is
+# published, and CI fails on any High/Critical vulnerability meanwhile.
 version: 2
 updates:
   - package-ecosystem: nuget
     directory: /
     target-branch: developer
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
 
     # The app targets .NET 10 (net10.0). Microsoft ships the .NET 11 packages
@@ -32,15 +36,19 @@ updates:
       # 10.0.15, or restore fails with NU1605), so any subset fails CI.
       dotnet:
         patterns: ["Microsoft.*", "System.*", "Npgsql*"]
-      test-tooling:
-        patterns: ["xunit*", "NSubstitute*", "Shouldly", "coverlet*"]
+      # Everything else (Stripe.net, Serilog, FluentValidation, Scalar, test
+      # tooling...): minor and patch updates together in one PR. A major
+      # version still comes on its own, since it may need code changes.
+      everything-else:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: github-actions
     directory: /
     target-branch: developer
     schedule:
-      interval: weekly
-    # All action bumps in one weekly PR instead of one PR per action.
+      interval: monthly
+    # All action bumps in one monthly PR instead of one PR per action.
     groups:
       actions:
         patterns: ["*"]
